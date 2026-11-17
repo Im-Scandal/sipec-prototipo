@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIPEC · Pantalla de Cocina</title>
+  <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+  <header>
+    <h1>SIPEC · Pantalla de Cocina</h1>
+    <span id="conexion" class="etiqueta">desconectado</span>
+  </header>
+  <main class="ancho" id="vista"></main>
+
+  <script src="/api.js"></script>
+  <script>
+    // Pantalla de Cocina (ESC-11, ESC-12): tablero por franja actualizado por SSE,
+    // totales por producto, cambio de estado con un toque, cancelación por agotado y entrega con QR.
+    const estado = { token: sesion.get('token-cocina'), franjas: [], productos: [], mensaje: null, resaltar: new Set(), fuente: null };
+    const $ = (s) => document.querySelector(s);
+    const vista = $('#vista');
+
+    function pantallaIngreso(error) {
+      vista.innerHTML = `
+        <div class="tarjeta" style="max-width:420px;margin:auto">
+          <h2>Ingreso del personal de cocina</h2>
+          ${error ? `<div class="mensaje mal">${esc(error)}</div>` : ''}
+          <p><input id="correo" value="cocina@uan.edu.co"></p>
+          <p><input id="clave" type="password" value="sipec123"></p>
+          <button class="primario bloque" onclick="ingresar()">Ingresar</button>
+        </div>`;
+    }
+    async function ingresar() {
+      const r = await api('POST', '/auth/login', { cuerpo: { correo: $('#correo').value, clave: $('#clave').value } });
+      if (!r.ok) return pantallaIngreso(r.datos?.error);
+      if (!['cocina', 'administrador'].includes(r.datos.usuario.rol)) return pantallaIngreso('Este usuario no pertenece a la cocina.');
+      estado.token = r.datos.token;
+      sesion.set('token-cocina', estado.token);
+      iniciar();
+    }
+    async function llamar(metodo, ruta, cuerpo) {
+      const r = await api(metodo, ruta, { token: estado.token, cuerpo });
+      if (r.estado === 401) { sesion.borrar('token-cocina'); estado.token = null; pantallaIngreso('La sesión expiró.'); throw new Error('401'); }
+      return r;
+    }
+
+    async function cargar() {
+      const [cola, productos] = await Promise.all([llamar('GET', '/cocina/cola?cafeteria=1'), llamar('GET', '/cocina/productos?cafeteria=1')]);
+      estado.franjas = cola.datos.franjas || [];
+      estado.productos = productos.datos.productos || [];
+      pintar();
+    }
+
+    function pintar() {
+      const ahora = Date.now();
+      // La próxima franja (la que vence antes) se resalta para priorizarla.
+      const activas = estado.franjas.filter((f) => f.pedidos.some((p) => ['CONFIRMADO', 'EN_PREPARACION', 'LISTO'].includes(p.estado)));
+      const proxima = activas.find((f) => new Date(f.inicio).getTime() + 15 * 60000 > ahora) || activas[0];
+      const m = estado.mensaje; estado.mensaje = null;
+      vista.innerHTML = `
+        ${m ? `<div class="mensaje ${m[0]}">${esc(m[1])}</div>` : ''}
+        <div class="lateral">
+          <div class="tablero">
+            ${activas.length ? '' : '<div class="tarjeta">No hay pedidos en cola.</div>'}
+            ${activas.map((f) => `
+              <section class="columna ${f === proxima ? 'proxima' : ''}">
+                <h3>${esc(f.etiqueta)} ${f === proxima ? '<span class="etiqueta">PRÓXIMA</span>' : ''}</h3>
+                <div class="totales">${Object.entries(f.totales).map(([n, c]) => `<b>${c}</b> ${esc(n)}`).join(' · ') || 'Sin pendientes'}</div>
+                ${f.pedidos.filter((p) => p.estado !== 'ENTREGADO').map(tarjeta).join('')}
+              </section>`).join('')}
+          </div>
+          <aside>
+            <div class="tarjeta">
+              <h2>Entrega con QR</h2>
+              <p><input id="qr" placeholder="Escanea o pega el código del comensal" onkeydown="if(event.key==='Enter') entregar()"></p>
+              <button class="primario bloque" onclick="entregar()">Entregar pedido</button>
+            </div>
+            <div class="tarjeta">
+              <h2>Productos</h2>
+              ${estado.productos.map((p) => `
+                <div class="producto fila">
+                  <div><b>${esc(p.nombre)}</b><div class="desc">${p.disponible ? `${p.stock} disponibles` : 'Agotado'}</div></div>
+                  ${p.disponible ? `<button class="peligro" onclick="agotar('${p.id}', true)">Agotado</button>` : `<button onclick="agotar('${p.id}', false)">Reponer</button>`}
+                </div>`).join('')}
+            </div>
+          </aside>
+        </div>`;
+      estado.resaltar.clear();
+    }
+
+    function tarjeta(p) {
+      const pago = p.pagoEnCaja ? '<span class="etiqueta aviso">Pago en caja</span>' : '<span class="etiqueta ok">Pagado</span>';
+      const acciones = {
+        CONFIRMADO: `<button class="primario" onclick="avanzar('${p.pedidoId}','EN_PREPARACION')">Preparar</button>`,
+        EN_PREPARACION: `<button class="primario" onclick="avanzar('${p.pedidoId}','LISTO')">Listo</button>`,
+        LISTO: '<span class="etiqueta ok">Esperando al comensal</span>',
+      }[p.estado] || '';
+      const cancelable = ['CONFIRMADO', 'EN_PREPARACION'].includes(p.estado);
+      return `
+        <div class="pedido ${p.estado} ${estado.resaltar.has(p.pedidoId) ? 'nuevo' : ''}">
+          <div class="fila"><b>#${p.numero} · ${esc(p.usuarioNombre)}</b>${p.estado === 'CANCELADO' ? '<span class="etiqueta mal">CANCELADO</span>' : pago}</div>
+          <ul>${p.lineas.map((l) => `<li>${l.cantidad} × ${esc(l.nombre)}</li>`).join('')}</ul>
+          ${p.estado === 'CANCELADO' ? `<div class="avisos">No preparar · ${esc(p.motivoCancelacion === 'AGOTADO' ? 'producto agotado' : 'cancelado por el comensal')}</div>` : ''}
+          <div class="acciones">${acciones}${cancelable ? `<button class="peligro" onclick="cancelarAgotado('${p.pedidoId}')">Cancelar · agotado</button>` : ''}</div>
+        </div>`;
+    }
+
+    async function avanzar(id, nuevo) {
+      const r = await llamar('PATCH', `/cocina/pedidos/${id}/estado`, { estado: nuevo });
+      if (!r.ok) estado.mensaje = ['mal', r.datos?.error || 'No se pudo cambiar el estado'];
+      await cargar();
+    }
+    async function cancelarAgotado(id) {
+      if (!confirm('¿Cancelar este pedido por producto agotado? El comensal recibirá el reembolso y un aviso.')) return;
+      const r = await llamar('POST', `/pedidos/${id}/cancelar`, { motivo: 'AGOTADO' });
+      estado.mensaje = r.ok ? ['ok', 'Pedido cancelado. Se notificó al comensal.'] : ['mal', r.datos?.error || 'No se pudo cancelar'];
+      await cargar();
+    }
+    async function agotar(id, agotado) {
+      const r = await llamar('PUT', `/cocina/productos/${id}/agotado`, agotado ? { agotado: true } : { agotado: false, stock: 50 });
+      estado.mensaje = r.ok ? ['ok', agotado ? 'Producto retirado del menú.' : 'Producto repuesto (50 unidades).'] : ['mal', r.datos?.error];
+      await cargar();
+    }
+    async function entregar() {
+      const codigo = $('#qr').value.trim();
+      if (!codigo) return;
+      const r = await llamar('POST', '/cocina/entregas', { qr: codigo });
+      estado.mensaje = r.ok ? ['ok', `Pedido #${r.datos.numero} entregado a ${r.datos.usuarioNombre}.`] : ['mal', r.datos?.error || 'No se pudo entregar'];
+      await cargar();
+    }
+
+    function conectar() {
+      if (estado.fuente) estado.fuente.close();
+      estado.fuente = new EventSource(`/api/v1/cocina/stream?token=${encodeURIComponent(estado.token)}`);
+      estado.fuente.onopen = () => { $('#conexion').textContent = 'en vivo'; $('#conexion').className = 'etiqueta ok'; };
+      estado.fuente.onerror = () => { $('#conexion').textContent = 'reconectando…'; $('#conexion').className = 'etiqueta aviso'; };
+      for (const tipo of ['nuevo', 'cancelado', 'actualizado']) {
+        estado.fuente.addEventListener(tipo, (e) => {
+          const p = JSON.parse(e.data);
+          estado.resaltar.add(p.pedidoId);
+          if (tipo === 'cancelado') estado.mensaje = ['mal', `Pedido #${p.numero} cancelado: no prepararlo.`];
+          cargar();
+        });
+      }
+    }
+
+    function iniciar() {
+      if (!estado.token) return pantallaIngreso();
+      cargar().then(conectar).catch(() => {});
+    }
+    iniciar();
+  </script>
+</body>
+</html>

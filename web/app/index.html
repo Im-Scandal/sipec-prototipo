@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIPEC · App Comensal</title>
+  <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+  <header>
+    <h1>SIPEC · Cafetería Central</h1>
+    <span id="usuario"></span>
+  </header>
+  <main id="vista"></main>
+
+  <script src="/api.js"></script>
+  <script>
+    // App Comensal: máximo 5 pantallas (ESC-08): ingreso, menú, franja y resumen, pago, pedido.
+    const estado = {
+      token: sesion.get('token-cliente'),
+      usuario: sesion.get('usuario-cliente'),
+      menu: [],
+      carrito: {},
+      franjas: [],
+      franjaId: null,
+      sugerida: null,
+      pedido: null,
+      clavePedido: null,
+      clavePago: null,
+      avisos: [],
+      fuente: null,
+      mensaje: null,
+    };
+    const $ = (s) => document.querySelector(s);
+    const vista = $('#vista');
+
+    function pasos(n) {
+      return `<div class="pasos">${[1, 2, 3, 4].map((i) => `<span class="${i <= n ? 'hecho' : ''}"></span>`).join('')}</div>`;
+    }
+    function msg() {
+      if (!estado.mensaje) return '';
+      const [tipo, texto] = estado.mensaje;
+      estado.mensaje = null;
+      return `<div class="mensaje ${tipo}">${esc(texto)}</div>`;
+    }
+    function cabecera() {
+      $('#usuario').innerHTML = estado.usuario ? `${esc(estado.usuario.nombre)} · <a href="#" style="color:#fff" onclick="salir()">salir</a>` : '';
+    }
+
+    // ---------------------------------------------------------------- 1. Ingreso
+    function pantallaIngreso() {
+      cabecera();
+      vista.innerHTML = `
+        <div class="tarjeta">
+          <h2>Ingresa con tu correo institucional</h2>
+          ${msg()}
+          <p><input id="correo" value="ana@uan.edu.co" autocomplete="username"></p>
+          <p><input id="clave" type="password" value="sipec123" autocomplete="current-password"></p>
+          <button class="primario bloque" onclick="ingresar()">Ingresar</button>
+          <p class="avisos">Usuarios de prueba: ana@uan.edu.co o luis@uan.edu.co (clave sipec123).</p>
+        </div>`;
+    }
+    async function ingresar() {
+      const r = await api('POST', '/auth/login', { cuerpo: { correo: $('#correo').value, clave: $('#clave').value } });
+      if (!r.ok) { estado.mensaje = ['mal', r.datos?.error || 'No se pudo ingresar']; return pantallaIngreso(); }
+      if (r.datos.usuario.rol !== 'cliente') { estado.mensaje = ['mal', 'Esta aplicación es para comensales. Usa la Pantalla de Cocina.']; return pantallaIngreso(); }
+      estado.token = r.datos.token; estado.usuario = r.datos.usuario;
+      sesion.set('token-cliente', estado.token); sesion.set('usuario-cliente', estado.usuario);
+      inicio();
+    }
+    function salir() { sesion.borrar('token-cliente'); sesion.borrar('usuario-cliente'); location.reload(); }
+
+    async function llamar(metodo, ruta, opciones = {}) {
+      const r = await api(metodo, ruta, { token: estado.token, ...opciones });
+      if (r.estado === 401) { salir(); throw new Error('sesión expirada'); }
+      return r;
+    }
+
+    // ---------------------------------------------------------------- 2. Menú
+    async function pantallaMenu() {
+      cabecera();
+      const r = await llamar('GET', '/menu/1');
+      estado.menu = r.ok ? r.datos.productos : [];
+      const total = Object.entries(estado.carrito).reduce((s, [id, n]) => s + (estado.menu.find((p) => p.id === id)?.precio || 0) * n, 0);
+      const unidades = Object.values(estado.carrito).reduce((a, b) => a + b, 0);
+      vista.innerHTML = `
+        ${pasos(1)}
+        ${msg()}
+        <div class="tarjeta">
+          <div class="fila"><h2>Menú de hoy</h2><a href="#" onclick="pantallaMisPedidos()">Mis pedidos</a></div>
+          ${estado.menu.length ? '' : '<p>No hay productos disponibles en este momento.</p>'}
+          ${estado.menu.map((p) => `
+            <div class="producto fila">
+              <div><div class="nombre">${esc(p.nombre)}</div><div class="desc">${esc(p.descripcion)}</div><div class="precio">${pesos(p.precio)}</div></div>
+              <div class="contador">
+                <button onclick="cambiar('${p.id}', -1)" ${estado.carrito[p.id] ? '' : 'disabled'} aria-label="quitar">−</button>
+                <b>${estado.carrito[p.id] || 0}</b>
+                <button onclick="cambiar('${p.id}', 1)" aria-label="agregar">+</button>
+              </div>
+            </div>`).join('')}
+        </div>
+        <div class="barra">
+          <button class="primario bloque" onclick="pantallaFranja()" ${unidades ? '' : 'disabled'}>Elegir hora de recogida · ${unidades} · ${pesos(total)}</button>
+        </div>`;
+    }
+    function cambiar(id, d) {
+      const n = Math.max(0, Math.min(10, (estado.carrito[id] || 0) + d));
+      if (n) estado.carrito[id] = n; else delete estado.carrito[id];
+      pantallaMenu();
+    }
+
+    // ---------------------------------------------------------------- 3. Franja y resumen
+    async function pantallaFranja() {
+      const r = await llamar('GET', '/franjas?cafeteria=1');
+      estado.franjas = r.datos.franjas;
+      estado.sugerida = r.datos.sugerida;
+      if (!estado.franjaId || !estado.franjas.find((f) => f.id === estado.franjaId && f.disponibles > 0)) estado.franjaId = estado.sugerida;
+      const lineas = Object.entries(estado.carrito).map(([id, n]) => ({ p: estado.menu.find((x) => x.id === id), n })).filter((l) => l.p);
+      const total = lineas.reduce((s, l) => s + l.p.precio * l.n, 0);
+      vista.innerHTML = `
+        ${pasos(2)}
+        ${msg()}
+        <div class="tarjeta">
+          <h2>¿A qué hora recoges?</h2>
+          <div class="franjas">
+            ${estado.franjas.map((f) => `
+              <button class="franja ${f.id === estado.franjaId ? 'sel' : ''}" ${f.disponibles ? '' : 'disabled'} onclick="estado.franjaId='${f.id}'; pantallaFranja()">
+                <div><b>${esc(f.etiqueta)}</b></div>
+                <div class="cupo">${f.disponibles ? `${f.disponibles} cupos` : 'Sin cupo'}</div>
+                ${f.id === estado.sugerida ? '<div class="sug">SUGERIDA</div>' : ''}
+              </button>`).join('')}
+          </div>
+        </div>
+        <div class="tarjeta">
+          <h2>Resumen</h2>
+          ${lineas.map((l) => `<div class="fila"><span>${l.n} × ${esc(l.p.nombre)}</span><span>${pesos(l.p.precio * l.n)}</span></div>`).join('')}
+          <hr><div class="fila"><b>Total</b><b>${pesos(total)}</b></div>
+          <p class="avisos">El total final lo calcula el sistema con los precios vigentes.</p>
+        </div>
+        <div class="barra">
+          <button class="primario bloque" id="btnConfirmar" onclick="confirmarYPagar()" ${estado.franjaId ? '' : 'disabled'}>Confirmar y pagar ${pesos(total)}</button>
+          <p><button class="bloque" onclick="pantallaMenu()">Volver al menú</button></p>
+        </div>`;
+    }
+
+    // ---------------------------------------------------------------- 4. Pago
+    async function confirmarYPagar() {
+      $('#btnConfirmar').disabled = true;
+      $('#btnConfirmar').textContent = 'Reservando…';
+      // La misma clave se reutiliza si el usuario reintenta: el servidor no duplica el pedido.
+      estado.clavePedido = estado.clavePedido || nuevaClave();
+      const items = Object.entries(estado.carrito).map(([productoId, cantidad]) => ({ productoId, cantidad }));
+      const r = await llamar('POST', '/pedidos', { cuerpo: { cafeteriaId: 1, franjaId: estado.franjaId, items }, cabeceras: { 'idempotency-key': estado.clavePedido } });
+      if (r.estado === 409 && r.datos.motivo === 'FRANJA_LLENA') {
+        estado.clavePedido = null;
+        const s = r.datos.siguienteFranja;
+        estado.mensaje = ['aviso', s ? `La franja se llenó. Te proponemos ${s.etiqueta} (${s.disponibles} cupos).` : 'Ya no hay franjas con cupo hoy.'];
+        estado.franjaId = s ? s.id : null;
+        return pantallaFranja();
+      }
+      if (r.estado === 409 && r.datos.motivo === 'PEDIDO_EN_CURSO') {
+        estado.clavePedido = null;
+        return abrirPedido(r.datos.pedidoId, ['aviso', r.datos.error]);
+      }
+      if (!r.ok) {
+        estado.clavePedido = null;
+        estado.mensaje = ['mal', r.datos?.error || 'No se pudo crear el pedido'];
+        return r.datos?.motivo === 'SIN_STOCK' ? pantallaMenu() : pantallaFranja();
+      }
+      estado.pedido = r.datos;
+      estado.carrito = {};
+      estado.clavePedido = null;
+      estado.clavePago = nuevaClave();
+      escuchar(estado.pedido.id);
+      await pagar();
+    }
+
+    async function pagar(nuevaClaveDePago) {
+      if (nuevaClaveDePago) estado.clavePago = nuevaClave();
+      pantallaPedido(['info', 'Procesando el pago…']);
+      const r = await llamar('POST', `/pedidos/${estado.pedido.id}/pagar`, { cabeceras: { 'idempotency-key': estado.clavePago } });
+      if (r.ok) {
+        estado.pedido = r.datos.pedido;
+        if (r.datos.alternativa) return pantallaPedido(['aviso', r.datos.mensaje]);
+        return pantallaPedido(['info', 'Pago en proceso. Te avisaremos apenas se apruebe.']);
+      }
+      pantallaPedido(['mal', r.datos?.error || 'No se pudo procesar el pago']);
+    }
+
+    async function pagarEnCaja() {
+      const r = await llamar('POST', `/pedidos/${estado.pedido.id}/pago-en-caja`);
+      if (r.ok) { estado.pedido = r.datos; return pantallaPedido(['ok', 'Pedido confirmado. Paga en caja al recogerlo.']); }
+      pantallaPedido(['mal', r.datos?.error || 'No se pudo']);
+    }
+
+    async function cancelar() {
+      if (!confirm('¿Cancelar este pedido? Si ya pagaste, el reembolso es automático.')) return;
+      const r = await llamar('POST', `/pedidos/${estado.pedido.id}/cancelar`, { cuerpo: { motivo: 'CANCELADO_POR_COMENSAL' } });
+      if (r.ok) {
+        estado.pedido = r.datos.pedido;
+        return pantallaPedido(['ok', r.datos.reembolso === 'INICIADO' ? 'Pedido cancelado. Tu reembolso ya está en proceso.' : 'Pedido cancelado.']);
+      }
+      pantallaPedido(['mal', r.datos?.error || 'No se pudo cancelar']);
+    }
+
+    // ---------------------------------------------------------------- 5. Pedido (estado en vivo)
+    function escuchar(pedidoId) {
+      if (estado.fuente) estado.fuente.close();
+      estado.avisos = [];
+      // SSE: el servidor empuja los cambios; no se consulta con polling (DD-08).
+      estado.fuente = new EventSource(`/api/v1/pedidos/${pedidoId}/stream?token=${encodeURIComponent(estado.token)}`);
+      estado.fuente.addEventListener('notificacion', async (e) => {
+        const aviso = JSON.parse(e.data);
+        estado.avisos.unshift(`${hora(aviso.enviado)} · ${aviso.mensaje}`);
+        const r = await llamar('GET', `/pedidos/${pedidoId}`);
+        if (r.ok) estado.pedido = r.datos;
+        if (estado.pantalla === 'pedido') pantallaPedido();
+      });
+    }
+
+    async function abrirPedido(id, mensaje) {
+      const r = await llamar('GET', `/pedidos/${id}`);
+      if (!r.ok) { estado.mensaje = ['mal', 'No se encontró el pedido']; return pantallaMenu(); }
+      estado.pedido = r.datos;
+      estado.clavePago = estado.clavePago || nuevaClave();
+      escuchar(id);
+      pantallaPedido(mensaje);
+    }
+
+    async function pantallaPedido(mensaje) {
+      estado.pantalla = 'pedido';
+      const p = estado.pedido;
+      if (mensaje) estado.mensaje = mensaje;
+      const pendiente = p.estado === 'PENDIENTE_PAGO';
+      const fallaPago = pendiente && ['ERROR_PASARELA', 'RECHAZADO'].includes(p.pagoEstado);
+      const cancelable = ['PENDIENTE_PAGO', 'CONFIRMADO'].includes(p.estado);
+      const enCocina = ['EN_PREPARACION', 'LISTO'].includes(p.estado);
+      vista.innerHTML = `
+        ${pasos(p.estado === 'PENDIENTE_PAGO' ? 3 : 4)}
+        ${msg()}
+        <div class="tarjeta">
+          <div class="fila"><h2>Pedido #${p.numero}</h2>${etiquetaEstado(p.estado)}</div>
+          <div class="fila"><span>Recogida</span><b>${hora(p.franja.inicio)} – ${hora(p.franja.fin)}</b></div>
+          ${p.lineas.map((l) => `<div class="fila avisos"><span>${l.cantidad} × ${esc(l.nombre)}</span><span>${pesos(l.precioUnitario * l.cantidad)}</span></div>`).join('')}
+          <div class="fila"><b>Total</b><b>${pesos(p.total)}</b></div>
+          <div class="fila avisos"><span>Pago</span><span>${esc(p.pagoEnCaja ? 'En caja al recoger' : p.pagoEstado)}</span></div>
+          ${p.motivoCancelacion ? `<div class="mensaje mal">Motivo: ${esc(p.motivoCancelacion === 'AGOTADO' ? 'producto agotado' : p.motivoCancelacion)}</div>` : ''}
+        </div>
+        ${p.qr ? `<div class="tarjeta"><h2>Tu código para recoger</h2><div class="qr" id="qr">Cargando…</div><div class="codigo">${esc(p.qr)}</div></div>` : ''}
+        ${pendiente && p.pagoEstado === 'PENDIENTE' ? '<div class="mensaje info">Esperando la confirmación de la pasarela…</div>' : ''}
+        ${fallaPago ? `
+          <button class="primario bloque" onclick="pagar(${p.pagoEstado === 'RECHAZADO'})">Reintentar pago</button>
+          <p><button class="bloque" onclick="pagarEnCaja()">Pagar en caja al recoger</button></p>` : ''}
+        ${pendiente && p.pagoEstado === 'SIN_PAGO' ? '<button class="primario bloque" onclick="pagar(true)">Pagar ahora</button>' : ''}
+        ${cancelable ? '<p><button class="peligro bloque" onclick="cancelar()">Cancelar pedido</button></p>' : ''}
+        ${enCocina ? '<p class="avisos">El pedido ya está en cocina y no se puede cancelar desde la aplicación. Si lo necesitas, acércate al mostrador.</p>' : ''}
+        <div class="tarjeta"><h2>Avisos</h2><ul class="avisos">${estado.avisos.map((a) => `<li>${esc(a)}</li>`).join('') || '<li>Sin avisos todavía.</li>'}</ul></div>
+        <button class="bloque" onclick="nuevoPedido()">Hacer otro pedido</button>`;
+      if (p.qr) {
+        const r = await fetch(`/api/v1/pedidos/${p.id}/qr.svg`, { headers: { authorization: `Bearer ${estado.token}` } });
+        if (r.ok && $('#qr')) $('#qr').innerHTML = await r.text();
+      }
+    }
+
+    async function pantallaMisPedidos() {
+      estado.pantalla = 'lista';
+      const r = await llamar('GET', '/pedidos');
+      vista.innerHTML = `
+        <div class="tarjeta">
+          <h2>Mis pedidos</h2>
+          ${(r.datos.pedidos || []).map((p) => `
+            <div class="producto fila" style="cursor:pointer" onclick="abrirPedido('${p.id}')">
+              <div><b>#${p.numero}</b> · ${hora(p.franja.inicio)} · ${pesos(p.total)}</div>${etiquetaEstado(p.estado)}
+            </div>`).join('') || '<p>Aún no tienes pedidos.</p>'}
+        </div>
+        <button class="bloque" onclick="nuevoPedido()">Volver al menú</button>`;
+    }
+
+    function nuevoPedido() {
+      estado.pantalla = 'menu';
+      if (estado.fuente) estado.fuente.close();
+      pantallaMenu();
+    }
+
+    function inicio() { if (!estado.token) return pantallaIngreso(); nuevoPedido(); }
+    inicio();
+  </script>
+</body>
+</html>

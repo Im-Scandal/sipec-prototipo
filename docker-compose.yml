@@ -1,0 +1,176 @@
+# Prototipo de SIPEC (sección 2.4 del documento): subconjunto fiel de la arquitectura final.
+# Solo el API Gateway publica un puerto hacia el equipo anfitrión (8080). La pasarela simulada
+# publica el 4000 únicamente para controlar las fallas durante las pruebas.
+#
+#   docker compose up --build -d
+#   abrir http://localhost:8080
+name: sipec
+
+x-servicio: &servicio
+  build: .
+  restart: unless-stopped
+  env_file: [{ path: .env, required: false }]
+  networks: [interna]
+
+x-entorno: &entorno
+  BUS: rabbitmq
+  RABBITMQ_URL: amqp://sipec:sipec@rabbitmq:5672
+  REDIS_URL: redis://redis:6379
+  GATEWAY_INTERNO_URL: http://gateway:8080
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  restart: unless-stopped
+  networks: [interna]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U sipec"]
+    interval: 3s
+    retries: 20
+
+services:
+  # ---------------------------------------------------------------- infraestructura
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: sipec
+      RABBITMQ_DEFAULT_PASS: sipec
+    networks: [interna]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [interna]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  db-identidad:
+    <<: *postgres
+    environment: { POSTGRES_USER: sipec, POSTGRES_PASSWORD: sipec, POSTGRES_DB: db_identidad }
+  db-catalogo:
+    <<: *postgres
+    environment: { POSTGRES_USER: sipec, POSTGRES_PASSWORD: sipec, POSTGRES_DB: db_catalogo }
+  db-pedidos:
+    <<: *postgres
+    environment: { POSTGRES_USER: sipec, POSTGRES_PASSWORD: sipec, POSTGRES_DB: db_pedidos }
+  db-pagos:
+    <<: *postgres
+    environment: { POSTGRES_USER: sipec, POSTGRES_PASSWORD: sipec, POSTGRES_DB: db_pagos }
+  db-cocina:
+    <<: *postgres
+    environment: { POSTGRES_USER: sipec, POSTGRES_PASSWORD: sipec, POSTGRES_DB: db_cocina }
+
+  # ---------------------------------------------------------------- punto de entrada
+  gateway:
+    <<: *servicio
+    command: node services/gateway/index.js
+    ports: ["8080:8080"]
+    networks: [interna, frontera]
+    environment:
+      PUERTO: 8080
+
+  # ---------------------------------------------------------------- servicios de negocio
+  identidad:
+    <<: *servicio
+    command: node services/identidad/index.js
+    environment:
+      <<: *entorno
+      PUERTO: 3001
+      URL_PROPIA: http://identidad:3001
+      DATABASE_URL: postgres://sipec:sipec@db-identidad:5432/db_identidad
+    depends_on: { db-identidad: { condition: service_healthy } }
+
+  catalogo:
+    <<: *servicio
+    command: node services/catalogo/index.js
+    environment:
+      <<: *entorno
+      PUERTO: 3002
+      URL_PROPIA: http://catalogo:3002
+      DATABASE_URL: postgres://sipec:sipec@db-catalogo:5432/db_catalogo
+    depends_on:
+      db-catalogo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  pedidos-1: &pedidos
+    <<: *servicio
+    command: node services/pedidos/index.js
+    environment: &entorno-pedidos
+      <<: *entorno
+      PUERTO: 3003
+      INSTANCIA: pedidos-1
+      URL_PROPIA: http://pedidos-1:3003
+      DATABASE_URL: postgres://sipec:sipec@db-pedidos:5432/db_pedidos
+      CATALOGO_URL: http://catalogo:3002
+      PAGOS_URL: http://pagos:3004
+    depends_on:
+      db-pedidos: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  pedidos-2:
+    <<: *pedidos
+    environment:
+      <<: *entorno-pedidos
+      INSTANCIA: pedidos-2
+      URL_PROPIA: http://pedidos-2:3003
+
+  pagos:
+    <<: *servicio
+    command: node services/pagos/index.js
+    networks: [interna, frontera]
+    environment:
+      <<: *entorno
+      PUERTO: 3004
+      URL_PROPIA: http://pagos:3004
+      DATABASE_URL: postgres://sipec:sipec@db-pagos:5432/db_pagos
+      PASARELA_URL: http://pasarela-simulada:4000
+    depends_on:
+      db-pagos: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  cocina:
+    <<: *servicio
+    command: node services/cocina/index.js
+    environment:
+      <<: *entorno
+      PUERTO: 3005
+      URL_PROPIA: http://cocina:3005
+      DATABASE_URL: postgres://sipec:sipec@db-cocina:5432/db_cocina
+    depends_on:
+      db-cocina: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  notificaciones:
+    <<: *servicio
+    command: node services/notificaciones/index.js
+    environment:
+      <<: *entorno
+      PUERTO: 3006
+      URL_PROPIA: http://notificaciones:3006
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- sistema externo simulado
+  pasarela-simulada:
+    <<: *servicio
+    command: node services/pasarela-simulada/index.js
+    ports: ["4000:4000"] # solo para controlar las fallas en las pruebas
+    networks: [frontera]
+    environment:
+      PUERTO: 4000
+      WEBHOOK_URL: http://gateway:8080/api/v1/pagos/webhook
+
+networks:
+  # Red interna sin salida: los servicios no son accesibles desde fuera del gateway.
+  interna:
+    internal: true
+  # Frontera: gateway, Pagos y la pasarela (sistema externo).
+  frontera: {}

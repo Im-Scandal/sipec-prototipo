@@ -1,0 +1,34 @@
+{
+  "name": "sipec-prototipo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prototipo de SIPEC: sistema de pedidos para cafeterías universitarias (Grupo 3, Arquitectura de Software, UAN)",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "gateway": "node services/gateway/index.js",
+    "identidad": "node services/identidad/index.js",
+    "catalogo": "node services/catalogo/index.js",
+    "pedidos": "node services/pedidos/index.js",
+    "pagos": "node services/pagos/index.js",
+    "cocina": "node services/cocina/index.js",
+    "notificaciones": "node services/notificaciones/index.js",
+    "pasarela": "node services/pasarela-simulada/index.js",
+    "test:e2e": "node pruebas/e2e.js",
+    "local": "./scripts/local.sh start",
+    "local:stop": "./scripts/local.sh stop",
+    "test:carga": "node pruebas/pr01-carga.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.4",
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "ioredis": "^5.4.2",
+    "jsonwebtoken": "^9.0.2",
+    "opossum": "^8.4.0",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4"
+  }
+}
