@@ -1,33 +1,46 @@
 :root {
-  --fondo: #f5f6f8;
-  --tarjeta: #ffffff;
-  --texto: #1d2433;
-  --suave: #5c6577;
-  --borde: #dfe3ea;
-  --primario: #1f3864;
-  --primario-claro: #e7edf7;
-  --exito: #2e7d32;
-  --exito-claro: #e6f4e7;
-  --aviso: #a15c00;
-  --aviso-claro: #fff4e0;
+  /* Herramienta operativa sobria: ramp neutro cálido (cafetería) y un solo acento terracota.
+     Los colores semánticos (verde/ámbar/rojo) solo marcan estado, nunca decoran. */
+  --fondo: #f7f4ee;
+  --tarjeta: #fdfbf7;
+  --raised: #efe9df;
+  --texto: #1f1b16;
+  --suave: #6b6256;
+  --borde: #e5ddd0;
+  /* Chrome neutro oscuro para la cabecera; el acento no vive aquí. */
+  --chrome: #262320;
+  /* Acento único: terracota de cafetería. Solo acción primaria y selección. */
+  --primario: #b24c2f;
+  /* Terracota más oscuro para texto sobre el fondo claro del acento (contraste ≥ 4.5). */
+  --primario-texto: #9a3f26;
+  --primario-claro: #f6e7e0;
+  --exito: #16733a;
+  --exito-claro: #e4f1e8;
+  --aviso: #8a5a00;
+  --aviso-claro: #f7edd9;
   --peligro: #b3261e;
-  --peligro-claro: #fdecea;
+  --peligro-claro: #f7e3e0;
   --radio: 12px;
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fondo); color: var(--texto); }
-header { background: var(--primario); color: #fff; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+header { background: var(--chrome); color: #fff; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 header h1 { font-size: 18px; margin: 0; font-weight: 600; }
 header small { opacity: 0.8; }
+header a { color: #fff; }
 main { max-width: 560px; margin: 0 auto; padding: 16px; }
 main.ancho { max-width: 1400px; }
 .tarjeta { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 16px; margin-bottom: 12px; }
 h2 { font-size: 17px; margin: 4px 0 12px; }
-button { font: inherit; border: 1px solid var(--borde); background: #fff; border-radius: 10px; padding: 10px 14px; cursor: pointer; color: var(--texto); }
+button { font: inherit; border: 1px solid var(--borde); background: var(--tarjeta); border-radius: 10px; padding: 10px 14px; cursor: pointer; color: var(--texto); transition: background 0.15s, border-color 0.15s; }
+button:hover { background: var(--raised); }
 button.primario { background: var(--primario); color: #fff; border-color: var(--primario); font-weight: 600; }
-button.peligro { color: var(--peligro); border-color: #f0b8b3; }
+button.primario:hover { background: var(--primario-texto); border-color: var(--primario-texto); }
+button.peligro { color: var(--peligro); border-color: #e3b4ae; }
+button.peligro:hover { background: var(--peligro-claro); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 button.bloque { width: 100%; padding: 14px; font-size: 16px; }
+:focus-visible { outline: 2px solid var(--primario); outline-offset: 2px; }
 .fila { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .producto { padding: 12px 0; border-bottom: 1px solid var(--borde); }
 .producto:last-child { border-bottom: 0; }
@@ -41,13 +54,13 @@ button.bloque { width: 100%; padding: 14px; font-size: 16px; }
 .franja { text-align: left; padding: 10px; }
 .franja.sel { border: 2px solid var(--primario); background: var(--primario-claro); }
 .franja .cupo { font-size: 12px; color: var(--suave); }
-.franja .sug { font-size: 11px; color: var(--primario); font-weight: 700; }
-.etiqueta { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--primario-claro); color: var(--primario); }
+.franja .sug { font-size: 11px; color: var(--primario-texto); font-weight: 700; }
+.etiqueta { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--primario-claro); color: var(--primario-texto); }
 .etiqueta.ok { background: var(--exito-claro); color: var(--exito); }
 .etiqueta.aviso { background: var(--aviso-claro); color: var(--aviso); }
 .etiqueta.mal { background: var(--peligro-claro); color: var(--peligro); }
 .mensaje { padding: 12px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 14px; }
-.mensaje.info { background: var(--primario-claro); color: var(--primario); }
+.mensaje.info { background: var(--primario-claro); color: var(--primario-texto); }
 .mensaje.ok { background: var(--exito-claro); color: var(--exito); }
 .mensaje.aviso { background: var(--aviso-claro); color: var(--aviso); }
 .mensaje.mal { background: var(--peligro-claro); color: var(--peligro); }
@@ -59,7 +72,9 @@ button.bloque { width: 100%; padding: 14px; font-size: 16px; }
 .pasos { display: flex; gap: 4px; margin-bottom: 12px; }
 .pasos span { flex: 1; height: 4px; border-radius: 4px; background: var(--borde); }
 .pasos span.hecho { background: var(--primario); }
-input, select { font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 10px; width: 100%; }
+input, select { font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 10px; width: 100%; background: var(--tarjeta); color: var(--texto); }
+input:focus-visible, select:focus-visible { outline: 2px solid var(--primario); outline-offset: 1px; border-color: var(--primario); }
+label { display: block; font-size: 13px; color: var(--suave); margin-bottom: 4px; }
 .oculto { display: none !important; }
 a { color: var(--primario); }
 
@@ -72,10 +87,10 @@ a { color: var(--primario); }
 .pedido { border: 1px solid var(--borde); border-radius: 10px; padding: 10px; margin-bottom: 8px; transition: background 0.6s; }
 .pedido.EN_PREPARACION { border-left: 5px solid var(--aviso); }
 .pedido.LISTO { border-left: 5px solid var(--exito); }
-.pedido.CANCELADO { background: var(--peligro-claro); border-color: #f0b8b3; }
+.pedido.CANCELADO { background: var(--peligro-claro); border-color: #e3b4ae; }
 .pedido.ENTREGADO { opacity: 0.5; }
 .pedido.nuevo { animation: destello 1.5s; }
-@keyframes destello { from { background: #fff7c2; } to { background: #fff; } }
+@keyframes destello { from { background: var(--primario-claro); } to { background: var(--tarjeta); } }
 .pedido .acciones { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .pedido .acciones button { padding: 8px 10px; font-size: 14px; }
 .pedido ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
@@ -83,7 +98,7 @@ a { color: var(--primario); }
 @media (max-width: 900px) { .lateral { grid-template-columns: 1fr; } }
 
 /* Monitoreo y alertas */
-.banner { background: var(--peligro-claro); color: var(--peligro); border: 1px solid #f0b8b3; border-radius: var(--radio); padding: 12px 16px; margin-bottom: 12px; font-weight: 600; }
+.banner { background: var(--peligro-claro); color: var(--peligro); border: 1px solid #e3b4ae; border-radius: var(--radio); padding: 12px 16px; margin-bottom: 12px; font-weight: 600; }
 .monitor { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 @media (max-width: 900px) { .monitor { grid-template-columns: 1fr; } }
 .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }

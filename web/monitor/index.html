@@ -78,7 +78,7 @@
       const criticasActivas = alertasCriticasActivas(instancias, circuito);
       const m = estado.mensaje; estado.mensaje = null;
       vista.innerHTML = `
-        ${criticasActivas.length ? `<div class="banner" role="alert">⚠ ${criticasActivas.length} alerta(s) crítica(s) activa(s): ${esc(criticasActivas.join(' · '))}</div>` : ''}
+        ${criticasActivas.length ? `<div class="banner" role="alert"><b>Alerta crítica</b> · ${criticasActivas.length} activa(s): ${esc(criticasActivas.join(' · '))}</div>` : ''}
         ${m ? `<div class="mensaje ${m[0]}">${esc(m[1])}</div>` : ''}
         <div class="monitor">
           <section>
