@@ -85,6 +85,12 @@ interno.get('/instancias', (req, res) => res.json(registro.estado()));
 interno.get('/auditoria', (req, res) => res.json({ rechazos: auditoria.slice(-100) }));
 app.use('/internal', interno);
 
+// La interfaz principal es la app React (web/v2). La raíz y la antigua /app/
+// redirigen a ella; las páginas HTML originales siguen disponibles en sus
+// subcarpetas (/cocina/, /monitor/, /admin/) por si se necesitan.
+app.get('/', (req, res) => res.redirect(302, '/v2/'));
+app.get(['/app', '/app/'], (req, res) => res.redirect(302, '/v2/#/comensal'));
+
 // Aplicaciones web estáticas.
 const WEB = path.join(__dirname, '..', '..', 'web');
 app.use(express.static(WEB, { extensions: ['html'] }));
