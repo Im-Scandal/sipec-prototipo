@@ -156,7 +156,7 @@
           <tbody>${rechazos.map((r) => `
             <tr>
               <td>${hora(r.t)}</td>
-              <td><span class="etiqueta mal">${r.estado}</span></td>
+              <td><span class="etiqueta mal">${esc(r.estado)}</span></td>
               <td>${esc(r.motivo)}</td>
               <td class="codigo">${esc(r.metodo)} ${esc(r.ruta)}</td>
               <td>${esc(r.usuario || '—')}</td>
