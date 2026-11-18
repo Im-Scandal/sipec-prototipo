@@ -53,36 +53,56 @@ function crearRegistro({ log, intervaloPingMs = 5000 }) {
     }
   }, 500).unref();
 
-  // Ping/echo sobre /health.
-  setInterval(async () => {
-    for (const mapa of servicios.values()) {
-      for (const inst of mapa.values()) {
-        if (inst.retirada && Date.now() - inst.ultimoLatido > 60000) continue;
-        try {
-          const r = await fetch(`${inst.url}/health`, { signal: AbortSignal.timeout(2000) });
-          marcarSalud(inst, r.ok, r.ok ? null : `HTTP ${r.status}`);
-        } catch (e) {
-          marcarSalud(inst, false, e.name === 'TimeoutError' ? 'timeout' : 'sin conexión');
-        }
+  // Ping/echo sobre /health. Se consultan todas las instancias en paralelo: si una está
+  // caída (su DNS o conexión tarda hasta el timeout), no debe retrasar el chequeo de las
+  // demás, porque eso las marcaría como "no sanas" por error y rompería el balanceo.
+  async function pingInstancia(inst) {
+    if (inst.retirada && Date.now() - inst.ultimoLatido > 60000) return;
+    try {
+      const r = await fetch(`${inst.url}/health`, { signal: AbortSignal.timeout(2000) });
+      marcarSalud(inst, r.ok, r.ok ? null : `HTTP ${r.status}`);
+    } catch (e) {
+      // Cuando una réplica cae de golpe, sus resoluciones DNS fallidas tardan y pueden saturar
+      // el pool de hilos de Node, haciendo que el ping de las demás supere su timeout. Un solo
+      // timeout no retira a una réplica sana: se exigen 2 timeouts seguidos. La caída real sí se
+      // detecta al instante por el error de conexión del proxy (fallaDeConexion), que no espera.
+      const motivo = e.name === 'TimeoutError' ? 'timeout' : 'sin conexión';
+      if (motivo === 'timeout' && inst.sano) {
+        inst.pingsFallidos = (inst.pingsFallidos || 0) + 1;
+        if (inst.pingsFallidos >= 2) marcarSalud(inst, false, motivo);
+      } else {
+        marcarSalud(inst, false, motivo);
       }
+    }
+  }
+  setInterval(() => {
+    for (const mapa of servicios.values()) {
+      for (const inst of mapa.values()) pingInstancia(inst);
     }
   }, intervaloPingMs).unref();
 
   function marcarSalud(inst, sano, motivo) {
+    if (sano) inst.pingsFallidos = 0;
     if (inst.sano && !sano) registrarEvento('NO_SANA', inst.servicio, inst.instancia, { motivo });
     if (!inst.sano && sano) registrarEvento('SANA', inst.servicio, inst.instancia);
     inst.sano = sano;
   }
 
   // Balanceo round robin entre las réplicas disponibles.
+  // Preferencia: réplicas sanas y no retiradas. Si una caída repentina provoca timeouts de
+  // ping transitorios que dejarían sin candidatas (p. ej. la otra réplica marcada "no sana"
+  // por error mientras se satura el DNS), se usa como respaldo cualquier réplica no retirada:
+  // el proxy reintentará en otra si realmente no responde, y así nunca se devuelve 503 de más.
   function elegir(servicio, excluir = new Set()) {
     const mapa = servicios.get(servicio);
     if (!mapa) return null;
-    const disponibles = [...mapa.values()].filter((i) => !i.retirada && i.sano && !excluir.has(i.instancia));
-    if (disponibles.length === 0) return null;
-    const t = (turnos.get(servicio) || 0) % disponibles.length;
+    const vivas = [...mapa.values()].filter((i) => !excluir.has(i.instancia));
+    const candidatas = vivas.filter((i) => !i.retirada && i.sano);
+    const lista = candidatas.length ? candidatas : vivas.filter((i) => !i.retirada);
+    if (lista.length === 0) return null;
+    const t = (turnos.get(servicio) || 0) % lista.length;
     turnos.set(servicio, t + 1);
-    return disponibles[t];
+    return lista[t];
   }
 
   function fallaDeConexion(inst) {
@@ -104,7 +124,12 @@ function crearRegistro({ log, intervaloPingMs = 5000 }) {
     return { servicios: r, historial: historial.slice(-30) };
   }
 
-  return { latido, elegir, fallaDeConexion, estado };
+  // Historial completo (hasta 200 eventos) para armar la línea de tiempo de alertas del monitor.
+  function eventos() {
+    return historial.slice();
+  }
+
+  return { latido, elegir, fallaDeConexion, estado, eventos };
 }
 
 module.exports = { crearRegistro };

@@ -13,11 +13,13 @@ const jwt = require('jsonwebtoken');
 const { env, envInt, comun } = require('../../shared/config');
 const { crearLogger } = require('../../shared/logger');
 const { crearRegistro } = require('./registroInstancias');
+const { construirMonitor } = require('./monitor');
 
 const log = crearLogger('gateway', env('INSTANCIA', 'gateway-1'));
 const PUERTO = envInt('PUERTO', 8080);
 const SECRETO_JWT = env('JWT_SECRETO', 'secreto-jwt-sipec-cambiar');
 const { tokenInterno } = comun();
+const PASARELA_URL = env('PASARELA_URL', 'http://127.0.0.1:4000');
 const registro = crearRegistro({ log });
 
 const LIMITE_IP = envInt('LIMITE_IP_POR_SEGUNDO', 50);
@@ -86,6 +88,83 @@ app.use('/internal', interno);
 // Aplicaciones web estáticas.
 const WEB = path.join(__dirname, '..', '..', 'web');
 app.use(express.static(WEB, { extensions: ['html'] }));
+
+// ------------------------------------------------------------------ monitoreo (rol administrador)
+// El token se acepta en Authorization: Bearer o, para el SSE, en ?token= (como los otros SSE).
+function soloAdmin(req, res, next) {
+  const cabecera = req.get('authorization') || '';
+  const token = cabecera.startsWith('Bearer ') ? cabecera.slice(7) : req.query.token;
+  if (!token) {
+    auditar(req, 401, 'sin token');
+    return res.status(401).json({ error: 'se requiere autenticación' });
+  }
+  let usuario;
+  try {
+    usuario = jwt.verify(token, SECRETO_JWT, { algorithms: ['HS256'] });
+  } catch (e) {
+    auditar(req, 401, `token inválido: ${e.message}`);
+    return res.status(401).json({ error: 'token inválido o expirado' });
+  }
+  if (usuario.rol !== 'administrador') {
+    auditar(req, 403, 'rol no autorizado para el monitor', usuario);
+    return res.status(403).json({ error: 'solo el administrador puede ver el monitor' });
+  }
+  req.usuario = usuario;
+  next();
+}
+
+// Consulta el circuito de la pasarela por la ruta interna de Pagos (balanceada).
+async function circuitoPasarela() {
+  const inst = registro.elegir('pagos');
+  if (!inst) throw new Error('pagos no disponible');
+  const r = await fetch(`${inst.url}/internal/pagos/circuito`, { headers: { 'x-token-interno': tokenInterno }, signal: AbortSignal.timeout(2000) });
+  if (!r.ok) throw new Error(`pagos respondió HTTP ${r.status}`);
+  return r.json();
+}
+const monitorAhora = () => construirMonitor({ registro, auditoria, circuitoPasarela });
+
+app.get('/api/v1/admin/monitor', soloAdmin, async (req, res) => {
+  try {
+    res.json(await monitorAhora());
+  } catch (e) {
+    log.error('no se pudo construir el monitor', { error: e.message });
+    res.status(500).json({ error: 'no se pudo construir el monitor' });
+  }
+});
+
+// SSE: envía el mismo objeto cada 1 s mientras la conexión siga abierta.
+app.get('/api/v1/admin/monitor/stream', soloAdmin, (req, res) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+  res.flushHeaders();
+  let vivo = true;
+  const enviar = async () => {
+    if (!vivo) return;
+    try {
+      res.write(`event: monitor\ndata: ${JSON.stringify(await monitorAhora())}\n\n`);
+    } catch (e) {
+      log.warn('fallo al enviar el monitor por SSE', { error: e.message });
+    }
+  };
+  enviar();
+  const t = setInterval(enviar, 1000);
+  req.on('close', () => { vivo = false; clearInterval(t); });
+});
+
+// Reenvía el modo de la pasarela simulada (para la demo de la pasarela caída desde el navegador).
+app.post('/api/v1/admin/pasarela/modo', soloAdmin, express.json(), async (req, res) => {
+  try {
+    const r = await fetch(`${PASARELA_URL}/admin/modo`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.body || {}),
+      signal: AbortSignal.timeout(2000),
+    });
+    res.status(r.status).json(await r.json());
+  } catch (e) {
+    log.error('no se pudo cambiar el modo de la pasarela', { error: e.message });
+    res.status(502).json({ error: 'no se pudo contactar la pasarela' });
+  }
+});
 
 // Proxy de la API.
 app.use('/api/v1', (req, res) => {
@@ -185,8 +264,11 @@ async function reenviar(req, res, regla, usuario) {
     sol.on('timeout', () => sol.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
     sol.on('error', (e) => {
       if (res.headersSent) return res.end();
-      // Error de conexión antes de recibir respuesta: la réplica no está atendiendo.
-      if (['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.code) || e.message === 'socket hang up') {
+      // Error de conexión o timeout antes de recibir respuesta: la réplica no está atendiendo.
+      // Se incluye ETIMEDOUT porque si una réplica se mata (SIGKILL) con la solicitud ya enviada,
+      // el socket queda colgado hasta el timeout; hay que marcarla caída y reintentar en otra, no
+      // devolver 504. Los servicios aceptan el reintento gracias a la Idempotency-Key (DD-08).
+      if (['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT'].includes(e.code) || e.message === 'socket hang up') {
         registro.fallaDeConexion(inst);
         log.warn('réplica no responde; reintentando en otra', { servicio: regla.servicio, instancia: inst.instancia, error: e.code || e.message });
         return intentar();

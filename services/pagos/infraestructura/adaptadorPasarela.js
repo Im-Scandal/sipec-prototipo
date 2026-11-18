@@ -87,9 +87,28 @@ function crearAdaptadorPasarelaSimulada({ log }) {
     // Las respuestas 4xx son errores de negocio, no fallas de la pasarela.
     errorFilter: (e) => e instanceof ErrorPasarela && e.codigo === 'E4XX',
   });
-  breaker.on('open', () => log.warn('circuit breaker ABIERTO: la pasarela se considera caída'));
-  breaker.on('halfOpen', () => log.info('circuit breaker SEMIABIERTO: se probará una llamada'));
-  breaker.on('close', () => log.info('circuit breaker CERRADO: la pasarela responde de nuevo'));
+  // Historial de transiciones del circuito para la pantalla de monitoreo (Fase 1 del cierre).
+  // Cada entrada: { t, tipo: CIRCUITO_ABIERTO|CIRCUITO_SEMIABIERTO|CIRCUITO_CERRADO, abiertoMs? }.
+  const historial = [];
+  let abiertoDesde = null;
+  function registrarTransicion(tipo, extra = {}) {
+    historial.push({ t: new Date().toISOString(), tipo, ...extra });
+    if (historial.length > 50) historial.shift();
+  }
+  breaker.on('open', () => {
+    abiertoDesde = Date.now();
+    registrarTransicion('CIRCUITO_ABIERTO');
+    log.warn('circuit breaker ABIERTO: la pasarela se considera caída');
+  });
+  breaker.on('halfOpen', () => {
+    registrarTransicion('CIRCUITO_SEMIABIERTO');
+    log.info('circuit breaker SEMIABIERTO: se probará una llamada');
+  });
+  breaker.on('close', () => {
+    registrarTransicion('CIRCUITO_CERRADO', abiertoDesde ? { abiertoMs: Date.now() - abiertoDesde } : {});
+    abiertoDesde = null;
+    log.info('circuit breaker CERRADO: la pasarela responde de nuevo');
+  });
 
   // Segunda condición de apertura del documento: 5 fallos en 10 s, aunque el porcentaje de
   // errores siga por debajo del 50 % porque hubo llamadas exitosas poco antes.
@@ -124,7 +143,9 @@ function crearAdaptadorPasarelaSimulada({ log }) {
     reembolsar: (transaccionId) => disparar(() => http('POST', `/v1/transactions/${transaccionId}/refund`, {})),
     estadoCircuito: () => ({
       estado: breaker.opened ? 'ABIERTO' : breaker.halfOpen ? 'SEMIABIERTO' : 'CERRADO',
+      abiertoHaceMs: abiertoDesde ? Date.now() - abiertoDesde : null,
       estadisticas: (({ fires, failures, timeouts, rejects, successes }) => ({ fires, failures, timeouts, rejects, successes }))(breaker.stats),
+      historial: historial.slice(-30),
     }),
   };
 }

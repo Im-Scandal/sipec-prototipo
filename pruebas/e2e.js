@@ -8,7 +8,14 @@
 //   TOKEN_INTERNO  token de la red interna (para consultar el registro de instancias)
 //   CMD_CAIDA / CMD_INICIO  comandos para tumbar y levantar pedidos-1 (prueba "replica")
 const crypto = require('crypto');
+const fs = require('fs');
 const { execSync } = require('child_process');
+
+// Los comandos por defecto (modo local) usan sintaxis de bash: `$(cat .pids/...)`.
+// En Windows nativo /bin/bash no existe, así que solo lo forzamos cuando está presente;
+// con los comandos de Docker (docker compose kill/start) basta la consola por defecto.
+const SHELL = fs.existsSync('/bin/bash') ? '/bin/bash' : true;
+const ejecutar = (cmd) => execSync(cmd, { stdio: 'ignore', shell: SHELL });
 
 const URL_GW = process.env.SIPEC_URL || 'http://127.0.0.1:8080';
 const URL_PASARELA = process.env.PASARELA_URL || 'http://127.0.0.1:4000';
@@ -408,7 +415,7 @@ const PRUEBAS = {
     await esperar(4000);
     const t0 = Date.now();
     console.log(`    … tumbando pedidos-1: ${CMD_CAIDA}`);
-    execSync(CMD_CAIDA, { stdio: 'ignore', shell: '/bin/bash' });
+    ejecutar(CMD_CAIDA);
     // Detección (DD-10): ping/echo y errores de conexión marcan la réplica como no sana;
     // el heartbeat la retira tras 3 latidos perdidos.
     const buscar = (tipo) => async () => (await gatewayInterno('/instancias')).historial.find((e) => e.tipo === tipo && e.instancia === 'pedidos-1' && new Date(e.t).getTime() >= t0);
@@ -420,7 +427,7 @@ const PRUEBAS = {
     comprobar(retirada && tRetirada <= 16000, 'el heartbeat retira la réplica tras 3 latidos perdidos (≈ 15 s desde el último latido)', retirada ? `${tRetirada} ms desde la caída` : 'sin retiro');
     await esperar(8000);
     console.log(`    … levantando pedidos-1: ${CMD_INICIO}`);
-    execSync(CMD_INICIO, { stdio: 'ignore', shell: '/bin/bash' });
+    ejecutar(CMD_INICIO);
     const reintegrada = await esperarHasta(async () => {
       const h = (await gatewayInterno('/instancias')).historial;
       return h.find((e) => e.tipo === 'REINTEGRADA' && e.servicio === 'pedidos' && new Date(e.t).getTime() >= t0);

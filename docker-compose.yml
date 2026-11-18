@@ -74,6 +74,11 @@ services:
     networks: [interna, frontera]
     environment:
       PUERTO: 8080
+      # Para que el administrador controle la pasarela simulada desde el monitor (demo ESC-03).
+      PASARELA_URL: http://pasarela-simulada:4000
+      # Más hilos de libuv: al caer una réplica, sus resoluciones DNS fallidas no saturan el pool
+      # y los chequeos de salud de las demás siguen respondiendo a tiempo (evita 503 falsos).
+      UV_THREADPOOL_SIZE: 16
 
   # ---------------------------------------------------------------- servicios de negocio
   identidad:
