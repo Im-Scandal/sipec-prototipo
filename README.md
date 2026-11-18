@@ -17,7 +17,13 @@ docker compose up --build -d      # primera vez: 1-2 min
 |---|---|---|
 | App Comensal | http://localhost:8080/app/ | `ana@uan.edu.co`, `luis@uan.edu.co` |
 | Pantalla de Cocina | http://localhost:8080/cocina/ | `cocina@uan.edu.co` |
-| API (administración) | `PUT /api/v1/admin/franjas/{id}/cupo`, `GET /api/v1/admin/reporte-hora-pico` | `admin@uan.edu.co` |
+| Monitoreo y alertas | http://localhost:8080/monitor/ | `admin@uan.edu.co` |
+| Panel de administrador | http://localhost:8080/admin/ | `admin@uan.edu.co` |
+
+El **monitor** muestra en vivo (SSE) el estado de las instancias, el circuit breaker de la
+pasarela, la línea de tiempo de alertas y los rechazos de seguridad; incluye botones para
+simular la caída de la pasarela y restablecerla. El **panel de administrador** edita el cupo de
+las franjas (en caliente, R-04) y muestra el reporte de hora pico.
 
 Además existen `cliente1@uan.edu.co` … `cliente800@uan.edu.co` para las pruebas de carga.
 
@@ -48,7 +54,8 @@ npm install
 | Outbox transaccional (DD-05) y consumidor idempotente | `shared/outbox.js` |
 | Bus de eventos: RabbitMQ con colas de quórum, ACK manual y DLQ (DD-07) | `shared/bus/rabbitmq.js` |
 | Pasarela simulada con fallas configurables | `services/pasarela-simulada` |
-| App Comensal (≤ 5 pantallas) y Pantalla de Cocina | `web/app`, `web/cocina` |
+| Monitoreo y alertas: estado de instancias y del circuito, línea de tiempo de alertas (SSE) | `services/gateway/monitor.js`, `services/gateway/index.js` (`/api/v1/admin/monitor`), `web/monitor` |
+| App Comensal (≤ 5 pantallas), Pantalla de Cocina, Monitor y Panel de administrador | `web/app`, `web/cocina`, `web/monitor`, `web/admin` |
 
 ### Parámetros de las tácticas
 
@@ -68,7 +75,7 @@ npm install
 ## Pruebas (Tabla 25 del documento)
 
 ```bash
-node pruebas/e2e.js                  # flujo, PR-02, PR-03, PR-05, PR-06, PR-09, PR-11 y reconciliación
+node pruebas/e2e.js                  # flujo, PR-02, PR-03, PR-05, PR-06, PR-09, PR-11, monitor y reconciliación
 node pruebas/e2e.js replica          # PR-04 (tumba y levanta pedidos-1)
 node pruebas/pr01-carga.js           # PR-01: 800 usuarios, 60 pedidos/min, 10 min
 k6 run pruebas/k6/pr01-carga.js      # PR-01 con k6
@@ -82,8 +89,14 @@ CMD_CAIDA="docker compose kill -s SIGKILL pedidos-1" CMD_INICIO="docker compose 
 
 ### Resultados obtenidos durante el desarrollo
 
-Ejecución local con PostgreSQL 16 y Redis 7 reales, bus sobre Redis Streams y 2 réplicas de
-Pedidos. Resultado de `node pruebas/e2e.js … replica`: **60/60 comprobaciones correctas**.
+**Con Docker Compose + RabbitMQ** (bus por defecto, 5 PostgreSQL y 2 réplicas de Pedidos, stack
+recién creado): `node pruebas/e2e.js` → **61/61** (incluye el bloque `monitor`) y
+`node pruebas/e2e.js replica` → **6/6**. Detección de la caída ~5 s, retiro por heartbeat ~11 s,
+recuperación ~27 s, **0 errores** entre ~340 solicitudes durante la caída. Detalle en
+[`PENDIENTES.md`](PENDIENTES.md).
+
+También se ejecutó local con PostgreSQL 16 y Redis 7 reales, bus sobre Redis Streams y 2 réplicas
+de Pedidos: `node pruebas/e2e.js … replica` → **60/60** (antes de añadir el bloque `monitor`).
 
 | Prueba | Resultado |
 |---|---|
@@ -96,6 +109,7 @@ Pedidos. Resultado de `node pruebas/e2e.js … replica`: **60/60 comprobaciones 
 | PR-06 | 150 solicitudes de pago (pares concurrentes con la misma clave y otra clave) → 50 transacciones; 100/100 webhooks falsos rechazados; reenvíos ignorados |
 | PR-09 / PR-11 | Cancelación en 107 ms; reembolso y aviso en 111 ms; cupo devuelto; la cocina ve la cancelación en 117 ms; producto agotado retirado del menú |
 | Reconciliación (R-06) | Pago aprobado sin webhook resuelto en 20 s (intervalo de 10 s en local) |
+| Monitor | `/api/v1/admin/monitor` → 401 sin token, 403 por rol; JSON con instancias, circuito, alertas y rechazos; alerta `CIRCUITO_ABIERTO` crítica tras la caída de la pasarela |
 
 ## Diferencias con el sistema final
 
@@ -110,8 +124,10 @@ porque las conexiones SSE se mantienen en memoria del servicio.
 ```
 services/            un directorio por microservicio (+ gateway y pasarela simulada)
 shared/              arranque, bus de eventos, outbox, heartbeat, utilidades HTTP y QR
-web/                 App Comensal y Pantalla de Cocina (HTML + JS, servidas por el gateway)
+web/                 App Comensal, Pantalla de Cocina, Monitor y Panel de administrador (HTML + JS)
 pruebas/             e2e.js, pr01-carga.js, k6/ y shims/ (ver pruebas/shims/README.md)
 scripts/local.sh     ejecución sin Docker
+scripts/demo-reset.js  reinicio entre ensayos de la demo (pasarela normal, cupos por defecto)
 docker-compose.yml   prototipo completo
+DEMO.md              guion de la demo (~10 min) con comandos para PowerShell y bash
 ```

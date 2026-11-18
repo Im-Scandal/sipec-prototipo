@@ -36,10 +36,10 @@ Entorno: **Docker Compose + RabbitMQ** (bus por defecto, no Redis Streams) + 5 P
 
 - Fase 0 – Preparación y verificación con Docker: **hecha** (e2e 54/54, replica 6/6).
 - Fase 1 – Alertas y monitoreo: **hecha** (backend + `web/monitor`; e2e con bloque `monitor` → 61/61).
-- Fase 2 – Panel de administrador: pendiente.
-- Fase 3 – Guion de la demo: pendiente.
-- Fase 4 – Pulido visual: pendiente.
-- Fase 5 – Documentación: pendiente.
+- Fase 2 – Panel de administrador: **hecha** (`web/admin`; R-04 verificado).
+- Fase 3 – Guion de la demo: **hecha** (`DEMO.md`, `scripts/demo-reset.js`; replica 6/6 desde PowerShell).
+- Fase 4 – Pulido visual: **hecha** (acento terracota, chrome neutro; e2e 61/61, sin cambios de comportamiento).
+- Fase 5 – Documentación: **hecha** (README, párrafo 2.4 y este resumen).
 
 ### Verificación visual pendiente (para Gisel, antes de la demo)
 No había automatización de navegador (Playwright/Puppeteer) en el entorno y el proyecto prohíbe
@@ -48,3 +48,53 @@ añadir tooling de frontend. El backend del monitor está cubierto por el bloque
 cocina. Falta la comprobación **visual** del criterio de aceptación de la Fase 1: con el monitor
 abierto, `docker compose stop pedidos-1` debe mostrar la alerta de retiro en ≤ 15 s sin recargar, y
 `start` la reintegración con su duración. El guion de `DEMO.md` incluye estos pasos.
+
+---
+
+## Párrafo para la sección 2.4 del documento («Resultados de la validación con el prototipo»)
+
+> Listo para pegar al final de la sección 2.4. La retroalimentación pidió que la arquitectura
+> refleje el diseño final; estos números son la evidencia obtenida con el prototipo.
+
+El prototipo se validó con el plan de pruebas de la Tabla 25 sobre Docker Compose (API Gateway,
+cinco servicios con sus bases PostgreSQL, bus de eventos RabbitMQ con colas de quórum y dos
+réplicas del Servicio de Pedidos). La batería de extremo a extremo obtuvo **61/61 comprobaciones
+correctas** y la prueba de caída de réplica (PR-04) **6/6**. En PR-02 (ESC-02), 60 solicitudes
+concurrentes sobre una franja con cupo 40 resultaron en exactamente 40 pedidos aceptados y 20
+derivados a la siguiente franja, con la carga repartida entre las dos réplicas, lo que confirma el
+control atómico de cupos. En PR-03 (ESC-03), ante la caída de la pasarela el circuit breaker se
+abrió en ~3 s, los pagos siguientes fallaron en menos de 10 ms ofreciendo pago en caja y el menú
+siguió respondiendo (p95 ~4 ms), cerrándose el circuito automáticamente al restablecerse la
+pasarela. En PR-04 (ESC-04), la caída de una réplica de Pedidos se detectó en ~5 s por ping/echo y
+la réplica se retiró del balanceo por heartbeat a los ~11 s; durante la caída ninguna de las ~340
+solicitudes falló (reintento en la otra réplica) y no hubo pedidos perdidos ni duplicados, con
+reintegración completa a los ~27 s. En PR-05 (ESC-05) se verificó la autenticación, la
+autorización por rol y la propiedad del recurso (401/403 y bloqueo tras cinco intentos), y en PR-06
+(ESC-06) 150 solicitudes de pago generaron exactamente 50 transacciones y 100 webhooks
+falsificados o alterados fueron rechazados, demostrando idempotencia e integridad de los pagos.
+
+---
+
+## Resumen final
+
+**Hecho**
+- Verificación completa con Docker Compose + RabbitMQ: e2e **61/61** y replica **6/6** (stack limpio).
+- Arreglos de resiliencia ante la caída de una réplica (0 errores, antes 19–271) y de portabilidad
+  a Windows en las pruebas, sin tocar los parámetros de las tácticas.
+- Pantalla de **monitoreo y alertas** (`web/monitor`) con backend (`/api/v1/admin/monitor`, SSE y
+  control de la pasarela) y bloque `monitor` en el e2e.
+- **Panel de administrador** (`web/admin`): cupos en caliente (R-04 verificado) y reporte de hora pico.
+- **DEMO.md** (guion de ~10 min, PowerShell y bash) y **scripts/demo-reset.js** multiplataforma.
+- **Pulido visual** (unslop): acento terracota, chrome neutro, colores semánticos solo para estados,
+  foco visible, sin emojis ni gradientes; sin cambios de comportamiento.
+- README y párrafo para la sección 2.4 actualizados.
+
+**Pendiente / qué revisar antes de la demo**
+- **Comprobación visual** de las cuatro páginas a 375 px y 1280 px, y del criterio en vivo del
+  monitor (retiro ≤ 15 s y reintegración con duración al parar/arrancar `pedidos-1`). No había
+  navegador automatizado en el entorno; el backend sí está cubierto por el e2e.
+- Correr `modern-web-guidance` con Node ≥ 22 si se quiere la pasada formal de accesibilidad (ver
+  bloqueo arriba). Las páginas ya siguen los patrones accesibles del repo.
+- Antes de cada ensayo de la demo, dejar el sistema limpio: `docker compose down -v && up --build -d`
+  o `node scripts/demo-reset.js` (las pruebas consumen stock y cupos).
+- Decisión de Gisel: cuándo hacer merge de `cierre-prototipo` a `main`.
