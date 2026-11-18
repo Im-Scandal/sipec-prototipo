@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIPEC · Monitoreo y alertas</title>
+  <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+  <header>
+    <h1>SIPEC · Monitoreo y alertas</h1>
+    <span id="conexion" class="etiqueta">desconectado</span>
+  </header>
+  <main class="ancho" id="vista"></main>
+
+  <script src="/api.js"></script>
+  <script>
+    // Pantalla de monitoreo (Fase 1 del cierre). Para el administrador: estado en vivo de las
+    // instancias (DD-10), estado del circuit breaker de la pasarela (DD-09), línea de tiempo de
+    // alertas en español y control de la pasarela simulada para la demo. Se actualiza por SSE.
+    const estado = { token: sesion.get('token-monitor'), datos: null, fuente: null, mensaje: null };
+    const $ = (s) => document.querySelector(s);
+    const vista = $('#vista');
+
+    const ESTADO_INSTANCIA = {
+      disponible: ['Disponible', 'ok'],
+      retirada: ['Retirada', 'mal'],
+      nosana: ['No sana', 'aviso'],
+    };
+    const ESTADO_CIRCUITO = {
+      CERRADO: ['Cerrado', 'ok', 'La pasarela responde con normalidad.'],
+      SEMIABIERTO: ['Semiabierto', 'aviso', 'Probando una llamada tras la caída.'],
+      ABIERTO: ['Abierto', 'mal', 'Pasarela caída: los pagos se derivan a caja.'],
+      DESCONOCIDO: ['Desconocido', '', 'El servicio de Pagos no respondió.'],
+    };
+    const NIVEL_ETIQUETA = { critica: 'mal', aviso: 'aviso', info: 'ok' };
+
+    function claseInstancia(i) {
+      if (i.retirada) return 'retirada';
+      if (!i.sano) return 'nosana';
+      return 'disponible';
+    }
+    const segundos = (ms) => Math.round(ms / 1000);
+
+    // ---------------------------------------------------------------- ingreso
+    function pantallaIngreso(error) {
+      vista.innerHTML = `
+        <div class="tarjeta" style="max-width:420px;margin:auto">
+          <h2>Ingreso del administrador</h2>
+          ${error ? `<div class="mensaje mal">${esc(error)}</div>` : ''}
+          <p><label for="correo">Correo</label><input id="correo" value="admin@uan.edu.co" autocomplete="username"></p>
+          <p><label for="clave">Clave</label><input id="clave" type="password" value="sipec123" autocomplete="current-password"></p>
+          <button class="primario bloque" onclick="ingresar()">Ingresar</button>
+        </div>`;
+    }
+    async function ingresar() {
+      const r = await api('POST', '/auth/login', { cuerpo: { correo: $('#correo').value, clave: $('#clave').value } });
+      if (!r.ok) return pantallaIngreso(r.datos?.error || 'No se pudo ingresar.');
+      if (r.datos.usuario.rol !== 'administrador') return pantallaIngreso('Este usuario no es administrador.');
+      estado.token = r.datos.token;
+      sesion.set('token-monitor', estado.token);
+      iniciar();
+    }
+
+    // ---------------------------------------------------------------- acciones de la pasarela
+    async function pasarela(modo, texto) {
+      const r = await api('POST', '/admin/pasarela/modo', { token: estado.token, cuerpo: { modo } });
+      estado.mensaje = r.ok ? ['ok', texto] : ['mal', r.datos?.error || 'No se pudo contactar la pasarela.'];
+      pintar();
+    }
+    const simularCaida = () => pasarela('caida', 'Pasarela en modo «caída»: el próximo intento de pago abrirá el circuito.');
+    const restablecer = () => pasarela('normal', 'Pasarela restablecida: el circuito se cerrará en ~30 s.');
+
+    // ---------------------------------------------------------------- pintado
+    function pintar() {
+      if (!estado.datos) return;
+      const { instancias, circuito, alertas, rechazosRecientes } = estado.datos;
+      const criticasActivas = alertasCriticasActivas(instancias, circuito);
+      const m = estado.mensaje; estado.mensaje = null;
+      vista.innerHTML = `
+        ${criticasActivas.length ? `<div class="banner" role="alert">⚠ ${criticasActivas.length} alerta(s) crítica(s) activa(s): ${esc(criticasActivas.join(' · '))}</div>` : ''}
+        ${m ? `<div class="mensaje ${m[0]}">${esc(m[1])}</div>` : ''}
+        <div class="monitor">
+          <section>
+            <h2>Instancias</h2>
+            <div class="rejilla">${tarjetasInstancias(instancias)}</div>
+            <h2>Pasarela de pagos</h2>
+            ${tarjetaCircuito(circuito)}
+          </section>
+          <section>
+            <h2>Alertas</h2>
+            ${lineaDeTiempo(alertas)}
+            <h2>Rechazos de seguridad recientes</h2>
+            ${tablaRechazos(rechazosRecientes)}
+          </section>
+        </div>`;
+    }
+
+    function alertasCriticasActivas(instancias, circuito) {
+      const activas = [];
+      for (const lista of Object.values(instancias)) {
+        for (const i of lista) {
+          if (i.retirada) activas.push(`${i.instancia} retirada`);
+          else if (!i.sano) activas.push(`${i.instancia} no responde`);
+        }
+      }
+      if (circuito.estado === 'ABIERTO') activas.push('circuito de la pasarela abierto');
+      return activas;
+    }
+
+    function tarjetasInstancias(instancias) {
+      const servicios = Object.keys(instancias).sort();
+      if (!servicios.length) return '<div class="tarjeta">Aún no hay instancias registradas.</div>';
+      return servicios.flatMap((servicio) =>
+        instancias[servicio].map((i) => {
+          const [texto, clase] = ESTADO_INSTANCIA[claseInstancia(i)];
+          return `
+            <div class="tarjeta instancia ${clase}">
+              <div class="fila"><b>${esc(servicio)}</b><span class="etiqueta ${clase}">${texto}</span></div>
+              <div class="desc">${esc(i.instancia)}</div>
+              <div class="desc">último latido hace ${segundos(i.ultimoLatidoHaceMs)} s</div>
+            </div>`;
+        })
+      ).join('');
+    }
+
+    function tarjetaCircuito(circuito) {
+      const [texto, clase, detalle] = ESTADO_CIRCUITO[circuito.estado] || ESTADO_CIRCUITO.DESCONOCIDO;
+      const abierto = circuito.abiertoHaceMs != null ? ` · abierto hace ${segundos(circuito.abiertoHaceMs)} s` : '';
+      return `
+        <div class="tarjeta instancia ${clase}">
+          <div class="fila"><b>Circuit breaker</b><span class="etiqueta ${clase}">${texto}</span></div>
+          <div class="desc">${esc(detalle)}${abierto}</div>
+          <div class="acciones">
+            <button class="peligro" onclick="simularCaida()">Simular pasarela caída</button>
+            <button class="primario" onclick="restablecer()">Restablecer pasarela</button>
+          </div>
+        </div>`;
+    }
+
+    function lineaDeTiempo(alertas) {
+      if (!alertas || !alertas.length) return '<div class="tarjeta">Sin alertas por ahora.</div>';
+      return `<ol class="timeline">${alertas.map((a) => `
+        <li class="hito ${NIVEL_ETIQUETA[a.nivel] || ''}">
+          <span class="hora">${hora(a.t)}</span>
+          <span class="etiqueta ${NIVEL_ETIQUETA[a.nivel] || ''}">${esc(a.nivel)}</span>
+          <span class="texto">${esc(a.detalle)}</span>
+        </li>`).join('')}</ol>`;
+    }
+
+    function tablaRechazos(rechazos) {
+      if (!rechazos || !rechazos.length) return '<div class="tarjeta">Sin rechazos recientes.</div>';
+      return `
+        <table class="tabla">
+          <thead><tr><th>Hora</th><th>Estado</th><th>Motivo</th><th>Ruta</th><th>Usuario</th></tr></thead>
+          <tbody>${rechazos.map((r) => `
+            <tr>
+              <td>${hora(r.t)}</td>
+              <td><span class="etiqueta mal">${r.estado}</span></td>
+              <td>${esc(r.motivo)}</td>
+              <td class="codigo">${esc(r.metodo)} ${esc(r.ruta)}</td>
+              <td>${esc(r.usuario || '—')}</td>
+            </tr>`).join('')}</tbody>
+        </table>`;
+    }
+
+    // ---------------------------------------------------------------- SSE
+    function conectar() {
+      if (estado.fuente) estado.fuente.close();
+      estado.fuente = new EventSource(`/api/v1/admin/monitor/stream?token=${encodeURIComponent(estado.token)}`);
+      estado.fuente.onopen = () => { $('#conexion').textContent = 'en vivo'; $('#conexion').className = 'etiqueta ok'; };
+      estado.fuente.onerror = () => { $('#conexion').textContent = 'reconectando…'; $('#conexion').className = 'etiqueta aviso'; };
+      estado.fuente.addEventListener('monitor', (e) => {
+        estado.datos = JSON.parse(e.data);
+        pintar();
+      });
+    }
+
+    async function iniciar() {
+      if (!estado.token) return pantallaIngreso();
+      // Primera carga directa para validar el token antes de abrir el SSE.
+      const r = await api('GET', '/admin/monitor', { token: estado.token });
+      if (r.estado === 401) { sesion.borrar('token-monitor'); estado.token = null; return pantallaIngreso('La sesión expiró.'); }
+      if (r.estado === 403) { sesion.borrar('token-monitor'); estado.token = null; return pantallaIngreso('Este usuario no es administrador.'); }
+      if (!r.ok) return pantallaIngreso('No se pudo cargar el monitor.');
+      estado.datos = r.datos;
+      pintar();
+      conectar();
+    }
+    iniciar();
+  </script>
+</body>
+</html>

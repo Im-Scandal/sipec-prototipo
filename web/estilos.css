@@ -81,3 +81,26 @@ a { color: var(--primario); }
 .pedido ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
 .lateral { display: grid; grid-template-columns: 1fr 320px; gap: 12px; }
 @media (max-width: 900px) { .lateral { grid-template-columns: 1fr; } }
+
+/* Monitoreo y alertas */
+.banner { background: var(--peligro-claro); color: var(--peligro); border: 1px solid #f0b8b3; border-radius: var(--radio); padding: 12px 16px; margin-bottom: 12px; font-weight: 600; }
+.monitor { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .monitor { grid-template-columns: 1fr; } }
+.rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.instancia.retirada { border-left: 5px solid var(--peligro); }
+.instancia.nosana { border-left: 5px solid var(--aviso); }
+.instancia.disponible { border-left: 5px solid var(--exito); }
+.instancia.mal { border-left: 5px solid var(--peligro); }
+.instancia.aviso { border-left: 5px solid var(--aviso); }
+.instancia.ok { border-left: 5px solid var(--exito); }
+.instancia .acciones { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.timeline { list-style: none; margin: 0 0 12px; padding: 0; max-height: 360px; overflow-y: auto; }
+.hito { display: grid; grid-template-columns: 52px auto 1fr; align-items: center; gap: 8px; padding: 8px 10px; border-left: 3px solid var(--borde); margin-bottom: 4px; }
+.hito.mal { border-left-color: var(--peligro); background: var(--peligro-claro); }
+.hito.aviso { border-left-color: var(--aviso); background: var(--aviso-claro); }
+.hito.ok { border-left-color: var(--exito); }
+.hito .hora { font-family: ui-monospace, monospace; font-size: 12px; color: var(--suave); }
+.hito .texto { font-size: 14px; }
+.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tabla th, .tabla td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--borde); vertical-align: top; }
+.tabla th { color: var(--suave); font-weight: 600; }

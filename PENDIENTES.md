@@ -34,9 +34,17 @@ Entorno: **Docker Compose + RabbitMQ** (bus por defecto, no Redis Streams) + 5 P
 
 ## Estado por fase
 
-- Fase 0 – Preparación y verificación con Docker: **en progreso**.
-- Fase 1 – Alertas y monitoreo: pendiente.
+- Fase 0 – Preparación y verificación con Docker: **hecha** (e2e 54/54, replica 6/6).
+- Fase 1 – Alertas y monitoreo: **hecha** (backend + `web/monitor`; e2e con bloque `monitor` → 61/61).
 - Fase 2 – Panel de administrador: pendiente.
 - Fase 3 – Guion de la demo: pendiente.
 - Fase 4 – Pulido visual: pendiente.
 - Fase 5 – Documentación: pendiente.
+
+### Verificación visual pendiente (para Gisel, antes de la demo)
+No había automatización de navegador (Playwright/Puppeteer) en el entorno y el proyecto prohíbe
+añadir tooling de frontend. El backend del monitor está cubierto por el bloque `monitor` del e2e
+(401/403, 4 claves, alerta `CIRCUITO_ABIERTO`) y la página replica el patrón SSE ya probado de
+cocina. Falta la comprobación **visual** del criterio de aceptación de la Fase 1: con el monitor
+abierto, `docker compose stop pedidos-1` debe mostrar la alerta de retiro en ≤ 15 s sin recargar, y
+`start` la reintegración con su duración. El guion de `DEMO.md` incluye estos pasos.

@@ -1,5 +1,5 @@
 // Pruebas de extremo a extremo de SIPEC (plan de pruebas, Tabla 25 del documento).
-// Uso: node pruebas/e2e.js [flujo seguridad integridad cupos cancelacion pasarela reconciliacion replica]
+// Uso: node pruebas/e2e.js [flujo seguridad integridad cupos cancelacion pasarela monitor reconciliacion replica]
 // Sin argumentos ejecuta todas excepto "replica" (que detiene una réplica de Pedidos).
 //
 // Variables:
@@ -387,6 +387,39 @@ const PRUEBAS = {
     comprobar(!!ok, 'el pedido se confirma sin webhook gracias al reconciliador (≤ 2 min)', `${Math.round((Date.now() - t0) / 1000)} s`);
   },
 
+  // Fase 1 del cierre: pantalla de monitoreo y alertas (rol administrador).
+  async monitor() {
+    console.log('\n▶ Monitoreo y alertas (panel del administrador)');
+    const admin = await login('admin@uan.edu.co');
+    const ana = await login('ana@uan.edu.co');
+    const sinToken = await api('GET', '/admin/monitor');
+    comprobar(sinToken.estado === 401, 'el monitor sin token → 401');
+    const comoCliente = await api('GET', '/admin/monitor', { token: ana });
+    comprobar(comoCliente.estado === 403, 'el monitor con rol cliente → 403');
+    const m = await api('GET', '/admin/monitor', { token: admin });
+    const claves = m.ok && m.datos ? Object.keys(m.datos) : [];
+    comprobar(['instancias', 'circuito', 'alertas', 'rechazosRecientes'].every((k) => claves.includes(k)), 'el monitor devuelve las 4 claves', claves.join(', '));
+    comprobar(Object.keys(m.datos.instancias).length > 0 && Array.isArray(m.datos.alertas), 'el monitor trae instancias registradas y la lista de alertas');
+
+    // Abrir el circuito desde la ruta del gateway (la misma que usa el navegador en la demo).
+    const usuarios = await Promise.all(Array.from({ length: 7 }, (_, i) => cliente(260 + i)));
+    await Promise.all(usuarios.map(limpiar));
+    const franja = await franjaSugerida(usuarios[0]);
+    const pedidos = await Promise.all(usuarios.map((t) => api('POST', '/pedidos', { token: t, cuerpo: { cafeteriaId: 1, franjaId: franja, items: [{ productoId: 'p-jugo', cantidad: 1 }] }, cabeceras: { 'idempotency-key': crypto.randomUUID() } })));
+    const modo = await api('POST', '/admin/pasarela/modo', { token: admin, cuerpo: { modo: 'caida' } });
+    comprobar(modo.ok && modo.datos.modo === 'caida', 'el administrador pone la pasarela en «caída» desde el gateway');
+    for (let i = 0; i < 6; i++) await api('POST', `/pedidos/${pedidos[i].datos.id}/pagar`, { token: usuarios[i], cabeceras: { 'idempotency-key': crypto.randomUUID() } });
+    const abierto = await esperarHasta(async () => {
+      const r = await api('GET', '/admin/monitor', { token: admin });
+      return r.datos.alertas.find((a) => a.tipo === 'CIRCUITO_ABIERTO') ? r : null;
+    }, 15000, 500);
+    comprobar(!!abierto, 'tras la caída aparece una alerta CIRCUITO_ABIERTO en el monitor');
+    const alertaCircuito = abierto && abierto.datos.alertas.find((a) => a.tipo === 'CIRCUITO_ABIERTO');
+    comprobar(!!alertaCircuito && alertaCircuito.nivel === 'critica', 'la alerta CIRCUITO_ABIERTO tiene nivel crítico', alertaCircuito ? alertaCircuito.detalle : '');
+    await api('POST', '/admin/pasarela/modo', { token: admin, cuerpo: { modo: 'normal' } });
+    await Promise.all(pedidos.map((p, i) => api('POST', `/pedidos/${p.datos.id}/cancelar`, { token: usuarios[i], cuerpo: {} })));
+  },
+
   // PR-04 (ESC-04): caída de una réplica de Pedidos durante la carga.
   async replica() {
     console.log('\n▶ PR-04 Caída de una réplica de Pedidos');
@@ -452,7 +485,9 @@ const PRUEBAS = {
 
 (async () => {
   const pedidas = process.argv.slice(2);
-  const lista = pedidas.length ? pedidas : ['flujo', 'seguridad', 'integridad', 'cupos', 'cancelacion', 'pasarela', 'reconciliacion'];
+  // El bloque "monitor" abre el circuito de la pasarela, así que va después de "reconciliacion"
+  // (que necesita la pasarela sana) para no dejarla a medio recuperar.
+  const lista = pedidas.length ? pedidas : ['flujo', 'seguridad', 'integridad', 'cupos', 'cancelacion', 'pasarela', 'reconciliacion', 'monitor'];
   for (const n of lista) {
     try {
       await PRUEBAS[n]();
