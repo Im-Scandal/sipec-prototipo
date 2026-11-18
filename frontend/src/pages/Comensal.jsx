@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Marco from '../components/Marco.jsx';
 import { Aviso, EstadoPedido, Ingreso } from '../components/ui.jsx';
 import CodigoRecogida from '../components/CodigoRecogida.jsx';
+import PlatoCard from '../components/PlatoCard.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { hora, nuevaClave, pesos } from '../lib/api.js';
 
@@ -195,27 +196,25 @@ export default function Comensal() {
       {vista === 'menu' && (
         <>
           <Pasos n={1} />
-          <section className="panel">
-            <div className="panel-cabeza">
-              <h2>Menú de hoy</h2>
-              <button className="btn chico" type="button" onClick={verMisPedidos}>Mis pedidos</button>
+          <section className="menu-hero">
+            <div>
+              <p className="chip" style={{ marginBottom: '.6rem' }}>Menú de hoy</p>
+              <h2 style={{ fontSize: 'clamp(1.5rem, 1rem + 2vw, 2.1rem)', letterSpacing: '-.02em' }}>
+                ¿Qué se te antoja hoy?
+              </h2>
+              <p className="muted" style={{ marginTop: '.4rem', maxWidth: '44ch' }}>
+                Toca «Agregar» en los platos que quieras. Luego eliges a qué hora recoges.
+              </p>
             </div>
-            {menu.length === 0 && <p className="muted">No hay productos disponibles ahora mismo.</p>}
-            {menu.map((p) => (
-              <div className="item-menu" key={p.id}>
-                <div>
-                  <div style={{ fontWeight: 600 }}>{p.nombre}</div>
-                  <div className="muted">{p.descripcion}</div>
-                  <div className="tenue">{pesos(p.precio)}</div>
-                </div>
-                <div className="contador">
-                  <button className="btn" type="button" onClick={() => cambiar(p.id, -1)} disabled={!carrito[p.id]} aria-label={`Quitar ${p.nombre}`}>−</button>
-                  <b aria-live="polite">{carrito[p.id] || 0}</b>
-                  <button className="btn" type="button" onClick={() => cambiar(p.id, 1)} aria-label={`Agregar ${p.nombre}`}>+</button>
-                </div>
-              </div>
-            ))}
+            <button className="btn chico" type="button" onClick={verMisPedidos}>Mis pedidos</button>
           </section>
+
+          {menu.length === 0 && <p className="muted">No hay productos disponibles ahora mismo.</p>}
+          <div className="rejilla-platos">
+            {menu.map((p) => (
+              <PlatoCard key={p.id} producto={p} cantidad={carrito[p.id] || 0} onCambiar={cambiar} />
+            ))}
+          </div>
           <div className="barra-fija">
             <button className="btn primario bloque" type="button" disabled={!unidades} onClick={irAFranja}>
               Elegir hora de recogida · {unidades} · {pesos(total)}

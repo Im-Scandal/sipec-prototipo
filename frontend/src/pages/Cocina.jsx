@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Marco from '../components/Marco.jsx';
 import { Aviso, Chip, Ingreso } from '../components/ui.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import { detallePlato } from '../lib/platos.js';
 
 const ROLES = ['cocina', 'administrador'];
 const QUINCE_MIN = 15 * 60000;
@@ -145,17 +146,23 @@ export default function Cocina() {
 
           <section className="panel">
             <h2>Productos</h2>
-            {productos.map((p) => (
-              <div className="item-menu" key={p.id}>
-                <div>
-                  <div style={{ fontWeight: 600 }}>{p.nombre}</div>
-                  <div className="tenue">{p.disponible ? `${p.stock} disponibles` : 'Agotado'}</div>
+            {productos.map((p) => {
+              const { img, emoji } = detallePlato(p.id);
+              return (
+                <div className={`item-prod ${p.disponible ? '' : 'agotado'}`} key={p.id}>
+                  <div className="prod-mini" aria-hidden="true">
+                    {img ? <img src={img} alt="" loading="lazy" width="48" height="48" /> : <span>{emoji}</span>}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 600 }}>{p.nombre}</div>
+                    <div className="tenue">{p.disponible ? `${p.stock} disponibles` : 'Agotado'}</div>
+                  </div>
+                  {p.disponible
+                    ? <button className="btn peligro chico" type="button" onClick={() => agotar(p.id, true)}>Agotado</button>
+                    : <button className="btn chico" type="button" onClick={() => agotar(p.id, false)}>Reponer</button>}
                 </div>
-                {p.disponible
-                  ? <button className="btn peligro chico" type="button" onClick={() => agotar(p.id, true)}>Agotado</button>
-                  : <button className="btn chico" type="button" onClick={() => agotar(p.id, false)}>Reponer</button>}
-              </div>
-            ))}
+              );
+            })}
           </section>
         </aside>
       </div>

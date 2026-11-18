@@ -25,15 +25,23 @@ const ACCESOS = [
 export default function Inicio() {
   return (
     <Marco titulo="Cafetería universitaria">
-      <section className="panel" style={{ background: 'var(--superficie)', borderRadius: 'var(--r-xl)' }}>
-        <p className="chip" style={{ marginBottom: '1rem' }}>Prototipo · Grupo 3</p>
-        <h1 style={{ fontSize: 'clamp(1.8rem, 1rem + 3vw, 2.8rem)', letterSpacing: '-.02em', maxWidth: '18ch' }}>
-          Pedidos de cafetería, sin filas y siempre disponibles.
-        </h1>
-        <p className="muted" style={{ marginTop: '.75rem', maxWidth: '52ch' }}>
-          Tres interfaces sobre la misma arquitectura de microservicios: comensal, cocina y administración.
-          Clave de todos los usuarios de prueba: <strong>sipec123</strong>.
-        </p>
+      <section className="hero-inicio">
+        <div className="hero-inicio-texto">
+          <p className="chip" style={{ marginBottom: '1rem' }}>Prototipo · Grupo 3</p>
+          <h1 style={{ fontSize: 'clamp(1.8rem, 1rem + 3vw, 2.8rem)', letterSpacing: '-.02em', maxWidth: '18ch' }}>
+            Pedidos de cafetería, sin filas y siempre disponibles.
+          </h1>
+          <p className="muted" style={{ marginTop: '.75rem', maxWidth: '52ch' }}>
+            Tres interfaces sobre la misma arquitectura de microservicios: comensal, cocina y administración.
+            Clave de todos los usuarios de prueba: <strong>sipec123</strong>.
+          </p>
+        </div>
+        <div className="hero-inicio-fotos" aria-hidden="true">
+          <img src="/img/platos/ejecutivo.jpg" alt="" loading="lazy" width="640" height="480" />
+          <img src="/img/platos/jugo.jpg" alt="" loading="lazy" width="640" height="480" />
+          <img src="/img/platos/vegetariano.jpg" alt="" loading="lazy" width="640" height="480" />
+          <img src="/img/platos/sopa.jpg" alt="" loading="lazy" width="640" height="480" />
+        </div>
       </section>
 
       <div className="tira tira-2" style={{ marginTop: '1rem' }}>
