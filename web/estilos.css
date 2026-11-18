@@ -104,3 +104,5 @@ a { color: var(--primario); }
 .tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tabla th, .tabla td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--borde); vertical-align: top; }
 .tabla th { color: var(--suave); font-weight: 600; }
+.tabla tr.pico { background: var(--aviso-claro); }
+.tabla input[type="number"] { padding: 6px 8px; }

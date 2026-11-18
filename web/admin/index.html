@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIPEC · Panel de administrador</title>
+  <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+  <header>
+    <h1>SIPEC · Panel de administrador</h1>
+    <a href="/monitor/" style="color:#fff">Monitoreo y alertas →</a>
+  </header>
+  <main class="ancho" id="vista"></main>
+
+  <script src="/api.js"></script>
+  <script>
+    // Panel de administrador (Fase 2 del cierre). Usa la API existente: cupo por franja sin
+    // redespliegue (R-04) y reporte de hora pico. HTML + JS plano, sin paso de build.
+    const estado = { token: sesion.get('token-admin'), franjas: [], reporte: [], fecha: null, mensaje: null };
+    const $ = (s) => document.querySelector(s);
+    const vista = $('#vista');
+
+    // ---------------------------------------------------------------- ingreso
+    function pantallaIngreso(error) {
+      vista.innerHTML = `
+        <div class="tarjeta" style="max-width:420px;margin:auto">
+          <h2>Ingreso del administrador</h2>
+          ${error ? `<div class="mensaje mal">${esc(error)}</div>` : ''}
+          <p><label for="correo">Correo</label><input id="correo" value="admin@uan.edu.co" autocomplete="username"></p>
+          <p><label for="clave">Clave</label><input id="clave" type="password" value="sipec123" autocomplete="current-password"></p>
+          <button class="primario bloque" onclick="ingresar()">Ingresar</button>
+        </div>`;
+    }
+    async function ingresar() {
+      const r = await api('POST', '/auth/login', { cuerpo: { correo: $('#correo').value, clave: $('#clave').value } });
+      if (!r.ok) return pantallaIngreso(r.datos?.error || 'No se pudo ingresar.');
+      if (r.datos.usuario.rol !== 'administrador') return pantallaIngreso('Este usuario no es administrador.');
+      estado.token = r.datos.token;
+      sesion.set('token-admin', estado.token);
+      iniciar();
+    }
+    async function llamar(metodo, ruta, cuerpo) {
+      const r = await api(metodo, ruta, { token: estado.token, cuerpo });
+      if (r.estado === 401) { sesion.borrar('token-admin'); estado.token = null; pantallaIngreso('La sesión expiró.'); throw new Error('401'); }
+      return r;
+    }
+
+    // ---------------------------------------------------------------- datos
+    async function cargar() {
+      const [franjas, reporte] = await Promise.all([
+        llamar('GET', '/franjas?cafeteria=1'),
+        llamar('GET', '/admin/reporte-hora-pico'),
+      ]);
+      estado.franjas = franjas.datos.franjas || [];
+      estado.fecha = franjas.datos.fecha;
+      estado.reporte = reporte.datos.franjas || [];
+      pintar();
+    }
+
+    async function guardarCupo(id) {
+      const valor = parseInt($(`#cupo-${CSS.escape(id)}`).value, 10);
+      if (!(valor >= 0 && valor <= 5000)) { estado.mensaje = ['mal', 'El cupo debe estar entre 0 y 5000.']; return pintar(); }
+      const r = await llamar('PUT', `/admin/franjas/${id}/cupo`, { cupoMax: valor });
+      estado.mensaje = r.ok ? ['ok', `Cupo de la franja actualizado a ${valor}. Se refleja en la App Comensal sin reiniciar nada.`] : ['mal', r.datos?.error || 'No se pudo cambiar el cupo.'];
+      await cargar();
+    }
+
+    // ---------------------------------------------------------------- pintado
+    function pintar() {
+      const m = estado.mensaje; estado.mensaje = null;
+      vista.innerHTML = `
+        ${m ? `<div class="mensaje ${m[0]}">${esc(m[1])}</div>` : ''}
+        <div class="monitor">
+          <section>
+            <h2>Cupos de las franjas de hoy <span class="desc">(${esc(estado.fecha || '')})</span></h2>
+            ${tablaFranjas()}
+          </section>
+          <section>
+            <h2>Reporte de hora pico</h2>
+            ${tablaReporte()}
+          </section>
+        </div>`;
+    }
+
+    function tablaFranjas() {
+      if (!estado.franjas.length) return '<div class="tarjeta">No hay franjas para hoy.</div>';
+      return `
+        <table class="tabla">
+          <thead><tr><th>Franja</th><th>Disponibles</th><th>Cupo máximo</th><th></th></tr></thead>
+          <tbody>${estado.franjas.map((f) => `
+            <tr>
+              <td>${esc(f.etiqueta)}</td>
+              <td>${f.disponibles}</td>
+              <td><input id="cupo-${esc(f.id)}" type="number" min="0" max="5000" value="${f.cupoMax}" style="width:100px" aria-label="Cupo máximo de ${esc(f.etiqueta)}"></td>
+              <td><button class="primario" onclick="guardarCupo('${esc(f.id)}')">Guardar</button></td>
+            </tr>`).join('')}</tbody>
+        </table>`;
+    }
+
+    function tablaReporte() {
+      if (!estado.reporte.length) return '<div class="tarjeta">Sin datos de hora pico todavía.</div>';
+      const pico = estado.reporte.reduce((a, b) => (b.activos > (a?.activos ?? -1) ? b : a), null);
+      return `
+        <table class="tabla">
+          <thead><tr><th>Franja</th><th>Activos</th><th>Entregados</th><th>Cancelados</th><th>Ventas</th></tr></thead>
+          <tbody>${estado.reporte.map((r) => `
+            <tr class="${pico && r.franja === pico.franja && r.activos > 0 ? 'pico' : ''}">
+              <td>${hora(r.inicio)}${pico && r.franja === pico.franja && r.activos > 0 ? ' <span class="etiqueta aviso">hora pico</span>' : ''}</td>
+              <td>${r.activos}</td>
+              <td>${r.entregados}</td>
+              <td>${r.cancelados}</td>
+              <td>${pesos(r.ventas)}</td>
+            </tr>`).join('')}</tbody>
+        </table>`;
+    }
+
+    function iniciar() {
+      if (!estado.token) return pantallaIngreso();
+      cargar().catch(() => {});
+    }
+    iniciar();
+  </script>
+</body>
+</html>
