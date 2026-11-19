@@ -3,7 +3,13 @@ import Marco from '../components/Marco.jsx';
 import { Aviso, EstadoPedido, Ingreso } from '../components/ui.jsx';
 import CodigoRecogida from '../components/CodigoRecogida.jsx';
 import PlatoCard from '../components/PlatoCard.jsx';
+import ElegirFranja from '../components/comensal/ElegirFranja.jsx';
+import ResumenPedido from '../components/comensal/ResumenPedido.jsx';
+import ListaPedidos from '../components/comensal/ListaPedidos.jsx';
+import MiniPlato from '../components/comensal/MiniPlato.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import { useAlertas } from '../hooks/useAlertas.js';
+import AlertaPantalla from '../components/AlertaPantalla.jsx';
 import { hora, nuevaClave, pesos } from '../lib/api.js';
 
 const ROLES = ['cliente'];
@@ -31,6 +37,7 @@ export default function Comensal() {
   const clavePedido = useRef(null);
   const clavePago = useRef(null);
   const fuente = useRef(null);
+  const { alerta, pendientes, avisar, cerrar: cerrarAlerta } = useAlertas();
 
   const cerrarSSE = useCallback(() => {
     if (fuente.current) { fuente.current.close(); fuente.current = null; }
@@ -166,8 +173,20 @@ export default function Comensal() {
     else setAviso(['mal', r.datos?.error || 'No se pudo.']);
   }
 
-  async function cancelar() {
-    if (!window.confirm('¿Cancelar este pedido? Si ya pagaste, el reembolso es automático.')) return;
+  // Pide confirmación con la alerta a pantalla completa antes de cancelar.
+  function cancelar() {
+    avisar({
+      tono: 'aviso',
+      titulo: '¿Cancelar este pedido?',
+      mensaje: 'Si ya pagaste, el reembolso es automático.',
+      acciones: [
+        { texto: 'Sí, cancelar', principal: true, alHacer: confirmarCancelacion },
+        { texto: 'Volver' },
+      ],
+    });
+  }
+
+  async function confirmarCancelacion() {
     const r = await llamar('POST', `/pedidos/${pedido.id}/cancelar`, { cuerpo: { motivo: 'CANCELADO_POR_COMENSAL' } });
     if (r.ok) {
       setPedido(r.datos.pedido);
@@ -189,24 +208,24 @@ export default function Comensal() {
     cargarMenu();
   }
 
+  const franjaElegida = franjas.find((f) => f.id === franjaId) || null;
+  const nav = [
+    { texto: 'Menú', activo: vista === 'menu' || vista === 'franja', onClick: nuevoPedido },
+    { texto: 'Mis pedidos', activo: vista === 'lista', onClick: verMisPedidos },
+  ];
+
   return (
-    <Marco titulo="App Comensal" usuario={usuario} onSalir={salir}>
+    <Marco titulo="App Comensal" usuario={usuario} onSalir={salir} ancho nav={nav}>
       <Aviso aviso={aviso} />
+      <AlertaPantalla alerta={alerta} pendientes={pendientes} onCerrar={cerrarAlerta} />
 
       {vista === 'menu' && (
         <>
           <Pasos n={1} />
           <section className="menu-hero">
-            <div>
-              <p className="chip" style={{ marginBottom: '.6rem' }}>Menú de hoy</p>
-              <h2 style={{ fontSize: 'clamp(1.5rem, 1rem + 2vw, 2.1rem)', letterSpacing: '-.02em' }}>
-                ¿Qué se te antoja hoy?
-              </h2>
-              <p className="muted" style={{ marginTop: '.4rem', maxWidth: '44ch' }}>
-                Toca «Agregar» en los platos que quieras. Luego eliges a qué hora recoges.
-              </p>
-            </div>
-            <button className="btn chico" type="button" onClick={verMisPedidos}>Mis pedidos</button>
+            <p className="chip">Menú de hoy</p>
+            <h2>¿Qué se te antoja hoy?</h2>
+            <p className="muted">Agrega los platos que quieras y luego eliges a qué hora recoges.</p>
           </section>
 
           {menu.length === 0 && <p className="muted">No hay productos disponibles ahora mismo.</p>}
@@ -215,51 +234,38 @@ export default function Comensal() {
               <PlatoCard key={p.id} producto={p} cantidad={carrito[p.id] || 0} onCambiar={cambiar} />
             ))}
           </div>
-          <div className="barra-fija">
-            <button className="btn primario bloque" type="button" disabled={!unidades} onClick={irAFranja}>
-              Elegir hora de recogida · {unidades} · {pesos(total)}
-            </button>
-          </div>
+          {unidades > 0 && (
+            <div className="barra-carrito">
+              <span className="barra-carrito-info">
+                <strong>{unidades} {unidades === 1 ? 'plato' : 'platos'}</strong>
+                <span>{pesos(total)}</span>
+              </span>
+              <button className="btn primario" type="button" onClick={irAFranja}>Elegir hora de recogida</button>
+            </div>
+          )}
         </>
       )}
 
       {vista === 'franja' && (
         <>
           <Pasos n={2} />
-          <section className="panel">
-            <h2>¿A qué hora recoges?</h2>
-            <div className="rejilla-franjas" style={{ marginTop: '.75rem' }}>
-              {franjas.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`franja-btn ${f.id === franjaId ? 'sel' : ''}`}
-                  disabled={!f.disponibles}
-                  onClick={() => setFranjaId(f.id)}
-                >
-                  <div style={{ fontWeight: 600 }}>{f.etiqueta}</div>
-                  <div className="cupo">{f.disponibles ? `${f.disponibles} cupos` : 'Sin cupo'}</div>
-                  {f.id === sugerida && <div className="sug">SUGERIDA</div>}
-                </button>
-              ))}
-            </div>
-          </section>
-          <section className="panel">
-            <h2>Resumen</h2>
-            {lineasCarrito.map((l) => (
-              <div className="fila" key={l.p.id} style={{ marginTop: '.4rem' }}>
-                <span>{l.n} × {l.p.nombre}</span><span>{pesos(l.p.precio * l.n)}</span>
-              </div>
-            ))}
-            <hr />
-            <div className="fila"><strong>Total</strong><strong>{pesos(total)}</strong></div>
-            <p className="tenue" style={{ marginTop: '.5rem' }}>El total final lo calcula el sistema con los precios vigentes.</p>
-          </section>
-          <div className="barra-fija">
-            <button className="btn primario bloque" type="button" disabled={!franjaId} onClick={confirmarYPagar}>
-              Confirmar y pagar {pesos(total)}
-            </button>
-            <button className="btn bloque" type="button" onClick={() => setVista('menu')} style={{ marginTop: '.5rem' }}>Volver al menú</button>
+          <div className="checkout">
+            <ElegirFranja franjas={franjas} sugerida={sugerida} elegida={franjaId} onElegir={setFranjaId} />
+            <ResumenPedido
+              lineas={lineasCarrito}
+              total={total}
+              franja={franjaElegida}
+              onConfirmar={confirmarYPagar}
+              onVolver={() => setVista('menu')}
+            />
+          </div>
+          {/* En celular el resumen queda abajo: esta barra deja confirmar sin bajar hasta él. */}
+          <div className="barra-carrito solo-movil">
+            <span className="barra-carrito-info">
+              <strong>{franjaElegida ? `Recoges ${hora(franjaElegida.inicio)}` : 'Elige una hora'}</strong>
+              <span>{pesos(total)}</span>
+            </span>
+            <button className="btn primario" type="button" disabled={!franjaElegida} onClick={confirmarYPagar}>Confirmar y pagar</button>
           </div>
         </>
       )}
@@ -277,27 +283,7 @@ export default function Comensal() {
         />
       )}
 
-      {vista === 'lista' && (
-        <>
-          <section className="panel">
-            <h2>Mis pedidos</h2>
-            {misPedidos.length === 0 && <p className="muted">Aún no tienes pedidos.</p>}
-            {misPedidos.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="item-menu"
-                style={{ width: '100%', textAlign: 'left', background: 'none', borderTop: 0, borderLeft: 0, borderRight: 0, cursor: 'pointer' }}
-                onClick={() => abrirPedido(p.id)}
-              >
-                <span><strong>#{p.numero}</strong> · {hora(p.franja.inicio)} · {pesos(p.total)}</span>
-                <EstadoPedido estado={p.estado} />
-              </button>
-            ))}
-          </section>
-          <button className="btn bloque" type="button" onClick={nuevoPedido}>Volver al menú</button>
-        </>
-      )}
+      {vista === 'lista' && <ListaPedidos pedidos={misPedidos} onAbrir={(id) => abrirPedido(id)} onNuevo={nuevoPedido} />}
     </Marco>
   );
 }
@@ -311,57 +297,64 @@ function PedidoVista({ pedido: p, token, avisos, onReintentar, onPagarCaja, onPa
   return (
     <>
       <Pasos n={pendiente ? 2 : 3} />
-      <section className="panel">
-        <div className="panel-cabeza">
-          <h2>Pedido #{p.numero}</h2>
-          <EstadoPedido estado={p.estado} />
+      <div className="pedido-vista">
+        <div className="pedido-principal">
+          <section className="panel">
+            <div className="panel-cabeza">
+              <h2>Pedido #{p.numero}</h2>
+              <EstadoPedido estado={p.estado} />
+            </div>
+            <div className="fila"><span className="muted">Recogida</span><strong>{hora(p.franja.inicio)} – {hora(p.franja.fin)}</strong></div>
+            <ul className="resumen-lineas" style={{ marginTop: '.75rem' }}>
+              {p.lineas.map((l) => (
+                <li key={l.productoId}>
+                  <MiniPlato productoId={l.productoId} />
+                  <span className="resumen-plato">
+                    <strong>{l.nombre}</strong>
+                    <span className="tenue">{l.cantidad} × {pesos(l.precioUnitario)}</span>
+                  </span>
+                  <span className="resumen-precio">{pesos(l.precioUnitario * l.cantidad)}</span>
+                </li>
+              ))}
+            </ul>
+            <hr />
+            <div className="fila"><strong>Total</strong><strong>{pesos(p.total)}</strong></div>
+            <div className="fila tenue"><span>Pago</span><span>{p.pagoEnCaja ? 'En caja al recoger' : p.pagoEstado}</span></div>
+            {p.motivoCancelacion && (
+              <div className="aviso-caja mal" style={{ marginTop: '.75rem', marginBottom: 0 }}>
+                Motivo: {p.motivoCancelacion === 'AGOTADO' ? 'producto agotado' : p.motivoCancelacion}
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>Avisos</h2>
+            <ul className="muted" style={{ listStyle: 'none', padding: 0, margin: '.5rem 0 0', display: 'grid', gap: '.4rem' }}>
+              {avisos.length ? avisos.map((a, i) => <li key={i}>{a}</li>) : <li>Sin avisos todavía.</li>}
+            </ul>
+          </section>
         </div>
-        <div className="fila"><span className="muted">Recogida</span><strong>{hora(p.franja.inicio)} – {hora(p.franja.fin)}</strong></div>
-        {p.lineas.map((l, i) => (
-          <div className="fila tenue" key={i} style={{ marginTop: '.35rem' }}>
-            <span>{l.cantidad} × {l.nombre}</span><span>{pesos(l.precioUnitario * l.cantidad)}</span>
-          </div>
-        ))}
-        <hr />
-        <div className="fila"><strong>Total</strong><strong>{pesos(p.total)}</strong></div>
-        <div className="fila tenue"><span>Pago</span><span>{p.pagoEnCaja ? 'En caja al recoger' : p.pagoEstado}</span></div>
-        {p.motivoCancelacion && (
-          <div className="aviso-caja mal" style={{ marginTop: '.75rem', marginBottom: 0 }}>
-            Motivo: {p.motivoCancelacion === 'AGOTADO' ? 'producto agotado' : p.motivoCancelacion}
-          </div>
-        )}
-      </section>
 
-      {p.qr && <CodigoRecogida pedidoId={p.id} qr={p.qr} token={token} />}
-
-      {pendiente && p.pagoEstado === 'PENDIENTE' && <div className="aviso-caja info">Esperando la confirmación de la pasarela…</div>}
-
-      {fallaPago && (
-        <div className="panel">
-          <p className="muted" style={{ marginBottom: '.75rem' }}>El pago no se completó. Puedes reintentar o pagar en caja al recoger.</p>
-          <button className="btn primario bloque" type="button" onClick={() => onReintentar(p.pagoEstado === 'RECHAZADO')}>Reintentar pago</button>
-          <button className="btn bloque" type="button" onClick={onPagarCaja} style={{ marginTop: '.5rem' }}>Pagar en caja al recoger</button>
+        <div className="pedido-lateral">
+          {p.qr && <CodigoRecogida pedidoId={p.id} qr={p.qr} token={token} />}
+          {pendiente && p.pagoEstado === 'PENDIENTE' && <div className="aviso-caja info">Esperando la confirmación de la pasarela…</div>}
+          {fallaPago && (
+            <div className="panel">
+              <p className="muted" style={{ marginBottom: '.75rem' }}>El pago no se completó. Puedes reintentar o pagar en caja al recoger.</p>
+              <button className="btn primario bloque" type="button" onClick={() => onReintentar(p.pagoEstado === 'RECHAZADO')}>Reintentar pago</button>
+              <button className="btn bloque" type="button" onClick={onPagarCaja} style={{ marginTop: '.5rem' }}>Pagar en caja al recoger</button>
+            </div>
+          )}
+          {pendiente && p.pagoEstado === 'SIN_PAGO' && (
+            <button className="btn primario bloque" type="button" onClick={onPagarAhora}>Pagar ahora</button>
+          )}
+          {cancelable && <button className="btn peligro bloque" type="button" onClick={onCancelar}>Cancelar pedido</button>}
+          {enCocina && (
+            <p className="tenue">El pedido ya está en cocina y no se puede cancelar desde la app. Si lo necesitas, acércate al mostrador.</p>
+          )}
+          <button className="btn bloque" type="button" onClick={onNuevo}>Hacer otro pedido</button>
         </div>
-      )}
-      {pendiente && p.pagoEstado === 'SIN_PAGO' && (
-        <button className="btn primario bloque" type="button" onClick={onPagarAhora}>Pagar ahora</button>
-      )}
-      {cancelable && (
-        <button className="btn peligro bloque" type="button" onClick={onCancelar} style={{ marginTop: '.5rem' }}>Cancelar pedido</button>
-      )}
-      {enCocina && (
-        <p className="tenue" style={{ marginTop: '.75rem' }}>
-          El pedido ya está en cocina y no se puede cancelar desde la app. Si lo necesitas, acércate al mostrador.
-        </p>
-      )}
-
-      <section className="panel">
-        <h2>Avisos</h2>
-        <ul className="muted" style={{ listStyle: 'none', padding: 0, margin: '.5rem 0 0', display: 'grid', gap: '.4rem' }}>
-          {avisos.length ? avisos.map((a, i) => <li key={i}>{a}</li>) : <li>Sin avisos todavía.</li>}
-        </ul>
-      </section>
-      <button className="btn bloque" type="button" onClick={onNuevo}>Hacer otro pedido</button>
+      </div>
     </>
   );
 }

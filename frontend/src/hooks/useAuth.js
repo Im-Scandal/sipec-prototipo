@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { sesion } from '../lib/sesion.js';
 
@@ -6,6 +7,7 @@ import { sesion } from '../lib/sesion.js';
 export function useAuth(claveSesion, rolesPermitidos) {
   const [token, setToken] = useState(() => sesion.get(`${claveSesion}:token`));
   const [usuario, setUsuario] = useState(() => sesion.get(`${claveSesion}:usuario`));
+  const navegar = useNavigate();
 
   const entrar = useCallback(
     async (correo, clave) => {
@@ -23,12 +25,14 @@ export function useAuth(claveSesion, rolesPermitidos) {
     [claveSesion, rolesPermitidos],
   );
 
+  // Al cerrar sesión (o si el token expira) siempre se vuelve a la pantalla de inicio.
   const salir = useCallback(() => {
     sesion.borrar(`${claveSesion}:token`);
     sesion.borrar(`${claveSesion}:usuario`);
     setToken(null);
     setUsuario(null);
-  }, [claveSesion]);
+    navegar('/');
+  }, [claveSesion, navegar]);
 
   // Envuelve api() añadiendo el token y cerrando sesión si expira (401).
   const llamar = useCallback(

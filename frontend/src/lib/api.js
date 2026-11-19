@@ -30,6 +30,16 @@ export const pesos = (n) =>
 export const hora = (f) =>
   new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(f));
 
+// Tiempo transcurrido desde `f` en formato corto para la cocina: "ahora", "4 min", "1 h 05".
+export function hace(f, ahora = Date.now()) {
+  const ms = Math.max(0, ahora - new Date(f).getTime());
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'ahora';
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return `${h} h ${String(min % 60).padStart(2, '0')}`;
+}
+
 export const ESTADOS = {
   PENDIENTE_PAGO: ['Pendiente de pago', 'aviso'],
   CONFIRMADO: ['Confirmado', 'ok'],

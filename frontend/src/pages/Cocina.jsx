@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Marco from '../components/Marco.jsx';
-import { Aviso, Chip, Ingreso } from '../components/ui.jsx';
+import { Aviso, Ingreso } from '../components/ui.jsx';
 import { useAuth } from '../hooks/useAuth.js';
-import { detallePlato } from '../lib/platos.js';
+import { useAlertas } from '../hooks/useAlertas.js';
+import AlertaPantalla from '../components/AlertaPantalla.jsx';
+import TableroCocina from '../components/cocina/TableroCocina.jsx';
+import { PanelEntrega, PanelProductos } from '../components/cocina/PanelesLaterales.jsx';
 
 const ROLES = ['cocina', 'administrador'];
 const QUINCE_MIN = 15 * 60000;
+const DIEZ_MIN = 10 * 60000;
+
+// Los cancelados solo se muestran unos minutos: sirven de aviso, no de historial.
+function canceladoReciente(p, ahora) {
+  return ahora - new Date(p.actualizado).getTime() < DIEZ_MIN;
+}
 
 export default function Cocina() {
   const { token, usuario, entrar, salir, llamar } = useAuth('cocina', ROLES);
@@ -14,7 +23,21 @@ export default function Cocina() {
   const [productos, setProductos] = useState([]);
   const [codigoQr, setCodigoQr] = useState('');
   const [conexion, setConexion] = useState('desconectado');
+  const [ahora, setAhora] = useState(Date.now());
   const fuente = useRef(null);
+  const canceladosAqui = useRef(new Set());
+  const { alerta, pendientes, avisar, cerrar } = useAlertas();
+
+  // Resultado de una acción: si salió bien se cierra solo; si falló, espera al usuario.
+  const informar = useCallback((ok, titulo, mensaje) => {
+    avisar(ok ? { tono: 'ok', titulo, mensaje, autocierreMs: 2500 } : { tono: 'mal', titulo, mensaje, boton: 'Entendido' });
+  }, [avisar]);
+
+  // Refresca los tiempos transcurridos de los tickets cada 20 s.
+  useEffect(() => {
+    const t = setInterval(() => setAhora(Date.now()), 20000);
+    return () => clearInterval(t);
+  }, []);
 
   const cargar = useCallback(async () => {
     const [cola, prod] = await Promise.all([
@@ -32,15 +55,20 @@ export default function Cocina() {
     es.onerror = () => setConexion('reconectando…');
     for (const tipo of ['nuevo', 'cancelado', 'actualizado']) {
       es.addEventListener(tipo, (e) => {
-        if (tipo === 'cancelado') {
-          const p = JSON.parse(e.data);
-          setAviso(['mal', `Pedido #${p.numero} cancelado: no prepararlo.`]);
+        const p = JSON.parse(e.data);
+        if (tipo === 'nuevo') {
+          avisar({ tono: 'nuevo', titulo: `Nuevo pedido #${p.numero}`, mensaje: `${p.usuarioNombre} · recoge ${p.franja}`, boton: 'Ver cola', autocierreMs: 5000 });
+        }
+        // Si la cancelación la hizo esta misma pantalla, ya se informó al hacerla.
+        if (tipo === 'cancelado' && !canceladosAqui.current.delete(p.pedidoId)) {
+          const motivo = p.motivoCancelacion === 'AGOTADO' ? 'por producto agotado' : 'por el comensal';
+          avisar({ tono: 'mal', titulo: `Pedido #${p.numero} cancelado`, mensaje: `Cancelado ${motivo}. No lo prepares.`, boton: 'Entendido' });
         }
         cargar();
       });
     }
     fuente.current = es;
-  }, [token, cargar]);
+  }, [token, cargar, avisar]);
 
   useEffect(() => {
     if (!token) return undefined;
@@ -68,21 +96,75 @@ export default function Cocina() {
 
   async function avanzar(id, nuevo) {
     const r = await llamar('PATCH', `/cocina/pedidos/${id}/estado`, { cuerpo: { estado: nuevo } });
-    if (!r.ok) setAviso(['mal', r.datos?.error || 'No se pudo cambiar el estado.']);
+    if (!r.ok) informar(false, 'No se pudo cambiar el estado', r.datos?.error);
     cargar();
+    return r.ok;
   }
 
-  async function cancelarAgotado(id) {
-    if (!window.confirm('¿Cancelar por producto agotado? El comensal recibe reembolso y aviso.')) return;
-    const r = await llamar('POST', `/pedidos/${id}/cancelar`, { cuerpo: { motivo: 'AGOTADO' } });
-    setAviso(r.ok ? ['ok', 'Pedido cancelado. Se notificó al comensal.'] : ['mal', r.datos?.error || 'No se pudo cancelar.']);
-    cargar();
+  // Arrastrar a una columna posterior: se recorren los pasos intermedios en orden
+  // (el servicio solo acepta CONFIRMADO → EN_PREPARACION → LISTO).
+  async function mover(p, destino) {
+    if (p.estado === 'CONFIRMADO' && !(await avanzar(p.pedidoId, 'EN_PREPARACION'))) return;
+    if (destino === 'LISTO') await avanzar(p.pedidoId, 'LISTO');
   }
 
-  async function agotar(id, agotado) {
+  async function agotar(id, agotado, silencioso = false) {
     const cuerpo = agotado ? { agotado: true } : { agotado: false, stock: 50 };
     const r = await llamar('PUT', `/cocina/productos/${id}/agotado`, { cuerpo });
-    setAviso(r.ok ? ['ok', agotado ? 'Producto retirado del menú.' : 'Producto repuesto (50 unidades).'] : ['mal', r.datos?.error]);
+    if (!r.ok) informar(false, 'No se pudo actualizar el producto', r.datos?.error);
+    else if (!agotado) informar(true, 'Producto repuesto', '50 unidades disponibles de nuevo.');
+    else if (!silencioso) informar(true, 'Producto retirado del menú', 'Los pedidos que lo incluyen quedan bloqueados para preparar.');
+    cargar();
+    return r.ok;
+  }
+
+  // Falta un producto de un pedido. El pedido no se puede modificar a medias: o se
+  // sigue con lo demás (avisando al comensal al entregar) o se cancela con reembolso.
+  function preguntarSinStock(pedido, linea) {
+    avisar({
+      tono: 'aviso',
+      titulo: `Sin stock: ${linea.nombre}`,
+      mensaje: `Se retira del menú. ¿Qué pasa con el pedido #${pedido.numero} de ${pedido.usuarioNombre}?`,
+      acciones: [
+        { texto: 'Seguir con el pedido', principal: true, alHacer: () => retirarProducto(linea) },
+        { texto: 'Cancelar el pedido', alHacer: () => cancelarPorAgotado(pedido, linea) },
+        { texto: 'Volver' },
+      ],
+    });
+  }
+
+  // Confirmación antes de cancelar un pedido bloqueado por un producto agotado.
+  function preguntarCancelar(pedido, linea) {
+    avisar({
+      tono: 'aviso',
+      titulo: `¿Cancelar el pedido #${pedido.numero}?`,
+      mensaje: `${linea.nombre} está agotado. Se reembolsa y se avisa al comensal.`,
+      acciones: [
+        { texto: 'Sí, cancelar', principal: true, alHacer: () => cancelarPedido(pedido, linea) },
+        { texto: 'Volver' },
+      ],
+    });
+  }
+
+  // Falta un producto: se retira del menú y el pedido sigue con lo demás.
+  async function retirarProducto(linea) {
+    if (await agotar(linea.productoId, true, true)) {
+      informar(true, `${linea.nombre} retirado del menú`, 'El pedido sigue; avisa al comensal al entregar.');
+    }
+  }
+
+  // Falta un producto y el pedido no tiene sentido sin él: se retira y se cancela con reembolso.
+  async function cancelarPorAgotado(pedido, linea) {
+    await agotar(linea.productoId, true, true);
+    await cancelarPedido(pedido, linea);
+  }
+
+  // Cancela el pedido con reembolso porque uno de sus productos está agotado.
+  async function cancelarPedido(pedido, linea) {
+    canceladosAqui.current.add(pedido.pedidoId);
+    const r = await llamar('POST', `/pedidos/${pedido.pedidoId}/cancelar`, { cuerpo: { motivo: 'AGOTADO' } });
+    if (!r.ok) canceladosAqui.current.delete(pedido.pedidoId);
+    informar(r.ok, r.ok ? `Pedido #${pedido.numero} cancelado` : 'No se pudo cancelar', r.ok ? `${linea.nombre} está agotado. Se reembolsó y se avisó al comensal.` : r.datos?.error);
     cargar();
   }
 
@@ -90,108 +172,68 @@ export default function Cocina() {
     const qr = codigoQr.trim();
     if (!qr) return;
     const r = await llamar('POST', '/cocina/entregas', { cuerpo: { qr } });
-    setAviso(r.ok ? ['ok', `Pedido #${r.datos.numero} entregado a ${r.datos.usuarioNombre}.`] : ['mal', r.datos?.error || 'No se pudo entregar.']);
+    informar(r.ok, r.ok ? `Pedido #${r.datos.numero} entregado` : 'No se pudo entregar', r.ok ? `Entregado a ${r.datos.usuarioNombre}.` : r.datos?.error);
     setCodigoQr('');
     cargar();
   }
 
-  const ahora = Date.now();
   const activas = franjas.filter((f) => f.pedidos.some((p) => ['CONFIRMADO', 'EN_PREPARACION', 'LISTO'].includes(p.estado)));
   const proxima = activas.find((f) => new Date(f.inicio).getTime() + QUINCE_MIN > ahora) || activas[0];
+  const pedidos = franjas.flatMap((f) => f.pedidos);
+  const visibles = pedidos.filter((p) => p.estado !== 'CANCELADO' || canceladoReciente(p, ahora));
+  const contar = (estado) => pedidos.filter((p) => p.estado === estado).length;
+  const agotados = new Set(productos.filter((p) => !p.disponible).map((p) => p.id));
 
   return (
-    <Marco titulo="Pantalla de Cocina" usuario={usuario} onSalir={salir}>
-      <div className="panel-cabeza">
-        <h2 style={{ margin: 0 }}>Cola de preparación</h2>
-        <Chip tono={conexion === 'en vivo' ? 'ok' : 'aviso'} punto>{conexion}</Chip>
-      </div>
-      <Aviso aviso={aviso} />
+    <Marco titulo="Pantalla de Cocina" usuario={usuario} onSalir={salir} pantalla>
 
       <div className="columnas-cocina">
-        <div className="tablero">
-          {activas.length === 0 && <div className="panel">No hay pedidos en cola.</div>}
-          {activas.map((f) => (
-            <section className={`columna ${f === proxima ? 'proxima' : ''}`} key={f.franjaId}>
-              <h3>
-                {f.etiqueta}
-                {f === proxima && <Chip tono="info">PRÓXIMA</Chip>}
-              </h3>
-              <div className="totales">
-                {Object.entries(f.totales).map(([n, c]) => `${c} ${n}`).join(' · ') || 'Sin pendientes'}
-              </div>
-              {f.pedidos.filter((p) => p.estado !== 'ENTREGADO').map((p) => (
-                <Ticket key={p.pedidoId} p={p} onAvanzar={avanzar} onCancelar={cancelarAgotado} />
-              ))}
-            </section>
-          ))}
-        </div>
-
-        <aside style={{ display: 'grid', gap: '1rem', alignContent: 'start' }}>
-          <section className="panel">
-            <h2>Entregar con el código</h2>
-            <p className="muted" style={{ margin: '.4rem 0 .75rem' }}>
-              Escanea el QR del comensal o pega aquí su código. Validamos que sea auténtico y de un solo uso.
-            </p>
-            <div className="campo">
-              <input
-                value={codigoQr}
-                onChange={(e) => setCodigoQr(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && entregar()}
-                placeholder="Código del comensal"
-                aria-label="Código de recogida del comensal"
-              />
+        <section className="kds" aria-label="Cola de preparación">
+          <header className="kds-barra">
+            <div className="kds-puesto">
+              <h2>Cola de preparación</h2>
+              <span className={`kds-conexion ${conexion === 'en vivo' ? 'vivo' : ''}`}>{conexion}</span>
+              {proxima && (
+                <span className="kds-proxima-resumen" title={Object.entries(proxima.totales).map(([n, c]) => `${c} ${n}`).join(' · ')}>
+                  Próxima recogida {proxima.etiqueta}: {Object.entries(proxima.totales).map(([n, c]) => `${c} ${n}`).join(' · ') || 'sin pendientes'}
+                </span>
+              )}
             </div>
-            <button className="btn primario bloque" type="button" onClick={entregar}>Entregar pedido</button>
-          </section>
+            <div className="kds-contadores">
+              <Contador tono="nuevo" n={contar('CONFIRMADO')} texto="Nuevos" />
+              <Contador tono="proceso" n={contar('EN_PREPARACION')} texto="Preparando" />
+              <Contador tono="listo" n={contar('LISTO')} texto="Listos" />
+              <Contador tono="entregado" n={contar('ENTREGADO')} texto="Entregados" />
+            </div>
+          </header>
 
-          <section className="panel">
-            <h2>Productos</h2>
-            {productos.map((p) => {
-              const { img, emoji } = detallePlato(p.id);
-              return (
-                <div className={`item-prod ${p.disponible ? '' : 'agotado'}`} key={p.id}>
-                  <div className="prod-mini" aria-hidden="true">
-                    {img ? <img src={img} alt="" loading="lazy" width="48" height="48" /> : <span>{emoji}</span>}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 600 }}>{p.nombre}</div>
-                    <div className="tenue">{p.disponible ? `${p.stock} disponibles` : 'Agotado'}</div>
-                  </div>
-                  {p.disponible
-                    ? <button className="btn peligro chico" type="button" onClick={() => agotar(p.id, true)}>Agotado</button>
-                    : <button className="btn chico" type="button" onClick={() => agotar(p.id, false)}>Reponer</button>}
-                </div>
-              );
-            })}
-          </section>
+          <TableroCocina
+            pedidos={visibles}
+            ahora={ahora}
+            onAvanzar={avanzar}
+            onMover={mover}
+            agotados={agotados}
+            onSinStock={preguntarSinStock}
+            onCancelar={preguntarCancelar}
+          />
+        </section>
+
+        <aside className="kds-lateral">
+          <PanelEntrega codigo={codigoQr} onCambiar={setCodigoQr} onEntregar={entregar} />
+          <PanelProductos productos={productos} onAgotar={agotar} />
         </aside>
       </div>
+
+      <AlertaPantalla alerta={alerta} pendientes={pendientes} onCerrar={cerrar} />
     </Marco>
   );
 }
 
-function Ticket({ p, onAvanzar, onCancelar }) {
-  const cancelable = ['CONFIRMADO', 'EN_PREPARACION'].includes(p.estado);
+function Contador({ tono, n, texto }) {
   return (
-    <article className={`ticket ${p.estado}`}>
-      <div className="fila">
-        <strong>#{p.numero} · {p.usuarioNombre}</strong>
-        {p.estado === 'CANCELADO'
-          ? <Chip tono="mal">CANCELADO</Chip>
-          : p.pagoEnCaja ? <Chip tono="aviso">Pago en caja</Chip> : <Chip tono="ok">Pagado</Chip>}
-      </div>
-      <ul>
-        {p.lineas.map((l, i) => <li key={i}>{l.cantidad} × {l.nombre}</li>)}
-      </ul>
-      {p.estado === 'CANCELADO' && (
-        <p className="tenue">No preparar · {p.motivoCancelacion === 'AGOTADO' ? 'producto agotado' : 'cancelado por el comensal'}</p>
-      )}
-      <div className="acciones">
-        {p.estado === 'CONFIRMADO' && <button className="btn primario chico" type="button" onClick={() => onAvanzar(p.pedidoId, 'EN_PREPARACION')}>Preparar</button>}
-        {p.estado === 'EN_PREPARACION' && <button className="btn primario chico" type="button" onClick={() => onAvanzar(p.pedidoId, 'LISTO')}>Marcar listo</button>}
-        {p.estado === 'LISTO' && <Chip tono="ok">Esperando al comensal</Chip>}
-        {cancelable && <button className="btn peligro chico" type="button" onClick={() => onCancelar(p.pedidoId)}>Cancelar · agotado</button>}
-      </div>
-    </article>
+    <div className={`kds-contador ${tono}`}>
+      <b>{n}</b>
+      <span>{texto}</span>
+    </div>
   );
 }

@@ -24,35 +24,33 @@ const ACCESOS = [
 
 export default function Inicio() {
   return (
-    <Marco titulo="Cafetería universitaria">
+    <Marco titulo="Cafetería universitaria" ancho>
       <section className="hero-inicio">
         <div className="hero-inicio-texto">
-          <p className="chip" style={{ marginBottom: '1rem' }}>Prototipo · Grupo 3</p>
-          <h1 style={{ fontSize: 'clamp(1.8rem, 1rem + 3vw, 2.8rem)', letterSpacing: '-.02em', maxWidth: '18ch' }}>
-            Pedidos de cafetería, sin filas y siempre disponibles.
-          </h1>
-          <p className="muted" style={{ marginTop: '.75rem', maxWidth: '52ch' }}>
+          <p className="chip">Prototipo · Grupo 3</p>
+          <h1>Pedidos de cafetería, sin filas y siempre disponibles.</h1>
+          <p className="muted">
             Tres interfaces sobre la misma arquitectura de microservicios: comensal, cocina y administración.
             Clave de todos los usuarios de prueba: <strong>sipec123</strong>.
           </p>
         </div>
         <div className="hero-inicio-fotos" aria-hidden="true">
-          <img src="/img/platos/ejecutivo.jpg" alt="" loading="lazy" width="640" height="480" />
-          <img src="/img/platos/jugo.jpg" alt="" loading="lazy" width="640" height="480" />
-          <img src="/img/platos/vegetariano.jpg" alt="" loading="lazy" width="640" height="480" />
-          <img src="/img/platos/sopa.jpg" alt="" loading="lazy" width="640" height="480" />
+          <img src="/img/platos/ejecutivo.jpg" alt="" width="640" height="480" />
+          <img src="/img/platos/jugo.jpg" alt="" width="640" height="480" />
+          <img src="/img/platos/vegetariano.jpg" alt="" width="640" height="480" />
+          <img src="/img/platos/sopa.jpg" alt="" width="640" height="480" />
         </div>
       </section>
 
-      <div className="tira tira-2" style={{ marginTop: '1rem' }}>
+      <div className="accesos">
         {ACCESOS.map((x) => (
-          <Link key={x.a} to={x.a} className="panel" style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
-            <div className="panel-cabeza" style={{ marginBottom: '.5rem' }}>
+          <Link key={x.a} to={x.a} className="acceso">
+            <span className="acceso-cabeza">
               <h2>{x.titulo}</h2>
-              <span aria-hidden="true" style={{ color: 'var(--acento)' }}>→</span>
-            </div>
+              <span className="acceso-flecha" aria-hidden="true">→</span>
+            </span>
             <p className="muted">{x.desc}</p>
-            <p className="tenue mono" style={{ marginTop: '.75rem' }}>{x.quien}</p>
+            <p className="tenue mono">{x.quien}</p>
           </Link>
         ))}
       </div>

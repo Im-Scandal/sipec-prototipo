@@ -1,28 +1,64 @@
-import { NavLink } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 
-// Cascarón común: barra superior con marca, navegación entre pantallas y zona de usuario.
-export default function Marco({ titulo, usuario, onSalir, angosto, children }) {
+// Iniciales para la foto de perfil cuando el usuario no tiene imagen ("Cocina Central" → "CC").
+function iniciales(nombre = '') {
+  return nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '?';
+}
+
+function IconoSalir() {
   return (
-    <div className="cascaron">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="M16 17l5-5-5-5" />
+      <path d="M21 12H9" />
+    </svg>
+  );
+}
+
+// Cascarón común: logo a la izquierda y, a la derecha, el perfil con su botón de salir.
+// `pantalla` ocupa todo el ancho y alto de la ventana (lo usa la Pantalla de Cocina).
+// `titulo` queda como título de la pestaña del navegador.
+// `nav` = [{ texto, activo, onClick }]: accesos propios de la pantalla (p. ej. «Mis pedidos»).
+// `ancho` usa un contenedor más amplio que el normal; `claro` pone la página en fondo blanco.
+export default function Marco({ titulo, usuario, onSalir, angosto, pantalla, ancho, claro, nav, children }) {
+  useEffect(() => {
+    if (titulo) document.title = `SIPEC · ${titulo}`;
+  }, [titulo]);
+  return (
+    <div className={`cascaron${pantalla ? ' pantalla' : ''}${claro ? ' claro' : ''}`}>
       <a className="saltar" href="#principal">Saltar al contenido</a>
       <header className="barra-top">
-        <span className="marca">
+        <Link to="/" className="marca" aria-label="SIPEC, ir al inicio">
           <span className="punto" aria-hidden="true" />
-          SIPEC <small>{titulo}</small>
-        </span>
-        <nav className="nav" aria-label="Pantallas">
-          <NavLink to="/comensal" className={({ isActive }) => (isActive ? 'activo' : '')}>Comensal</NavLink>
-          <NavLink to="/cocina" className={({ isActive }) => (isActive ? 'activo' : '')}>Cocina</NavLink>
-          <NavLink to="/admin" className={({ isActive }) => (isActive ? 'activo' : '')}>Administración</NavLink>
-        </nav>
+          SIPEC
+        </Link>
+        {nav && (
+          <nav className="nav-pantalla" aria-label="Secciones">
+            {nav.map((n) => (
+              <button
+                key={n.texto}
+                type="button"
+                className={n.activo ? 'activo' : ''}
+                aria-current={n.activo ? 'page' : undefined}
+                onClick={n.onClick}
+              >
+                {n.texto}
+              </button>
+            ))}
+          </nav>
+        )}
         {usuario && (
-          <span className="usuario-top">
-            {usuario.nombre}
-            <button className="btn chico" type="button" onClick={onSalir}>Salir</button>
-          </span>
+          <div className="perfil">
+            <span className="perfil-nombre">{usuario.nombre}</span>
+            <span className="perfil-foto" aria-hidden="true">{iniciales(usuario.nombre)}</span>
+            <button className="perfil-salir" type="button" onClick={onSalir} aria-label="Cerrar sesión" title="Cerrar sesión">
+              <IconoSalir />
+            </button>
+          </div>
         )}
       </header>
-      <main id="principal" className={`contenido${angosto ? ' angosto' : ''}`}>{children}</main>
+      <main id="principal" className={`contenido${angosto ? ' angosto' : ''}${pantalla ? ' amplio' : ''}${ancho ? ' ancho' : ''}`}>{children}</main>
     </div>
   );
 }
