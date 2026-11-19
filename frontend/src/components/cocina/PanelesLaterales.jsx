@@ -1,8 +1,8 @@
 import { detallePlato } from '../../lib/platos.js';
 
-// Entrega con el código QR del comensal: se escanea (el lector escribe y envía Enter)
-// o se pega a mano.
-export function PanelEntrega({ codigo, onCambiar, onEntregar }) {
+// Entrega con el código QR del comensal: se escanea con la cámara, con un lector
+// (que escribe el código y envía Enter) o se escribe a mano.
+export function PanelEntrega({ codigo, onCambiar, onEntregar, onEscanear }) {
   function enviar(e) {
     e.preventDefault();
     onEntregar();
@@ -10,13 +10,16 @@ export function PanelEntrega({ codigo, onCambiar, onEntregar }) {
   return (
     <section className="lateral-seccion" aria-labelledby="entrega-titulo">
       <h2 id="entrega-titulo">Entregar pedido</h2>
+      <button className="escanear-boton" type="button" onClick={onEscanear}>
+        <IconoQr /> Escanear con la cámara
+      </button>
       <form className="entrega" onSubmit={enviar}>
         <label className="entrega-campo">
           <IconoQr />
           <input
             value={codigo}
             onChange={(e) => onCambiar(e.target.value)}
-            placeholder="Escanea o pega el código"
+            placeholder="O escribe el código"
             aria-label="Código de recogida del comensal"
             autoComplete="off"
             spellCheck="false"

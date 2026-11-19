@@ -276,7 +276,10 @@ hr { border: 0; border-top: 1px solid var(--borde); margin: .9rem 0; }
   --kds-nuevo: #d64541; --kds-proceso: #f6df4f; --kds-listo: #3d8b40; --kds-cancelado: #7a8288;
   --kds-boton: #22303a; --kds-gris: #e3e7ea;
 }
-.columnas-cocina { display: grid; grid-template-columns: 1fr; }
+/* minmax(0, 1fr) y min-width: 0 evitan que el tablero (con scroll lateral en celular)
+   o el resumen de la próxima franja ensanchen la página más allá de la pantalla. */
+.columnas-cocina { display: grid; grid-template-columns: minmax(0, 1fr); }
+.kds, .kanban, .kds-barra > * { min-width: 0; }
 
 /* La Pantalla de Cocina es una sola superficie blanca: tablero y lateral en el mismo
    plano, separados por líneas en vez de cajas. En escritorio ocupa la ventana completa
@@ -772,3 +775,33 @@ button.kds-btn:not(:disabled):active { transform: translateY(1px); }
 /* Barra de confirmar solo en celular (en escritorio el resumen ya está a la vista) */
 @media (min-width: 900px) { .barra-carrito.solo-movil { display: none; } }
 @media (max-width: 899px) { .checkout { padding-bottom: 5.5rem; } }
+
+/* ------------------------------------------------------------- escáner de QR (cocina) */
+.escanear-boton {
+  display: flex; align-items: center; justify-content: center; gap: .55rem; width: 100%;
+  margin-bottom: .6rem; padding: .8rem 1rem; border: 0; border-radius: 8px; cursor: pointer;
+  font: inherit; font-weight: 600; font-size: .92rem; background: var(--kds-boton, #22303a); color: #fff;
+  transition: filter .15s, transform .1s;
+}
+.escanear-boton:hover { filter: brightness(1.2); }
+.escanear-boton:active { transform: translateY(1px); }
+.kds-barra .escanear-boton { margin: 0; }
+@media (min-width: 1280px) { .solo-angosto { display: none; } }
+
+.escaner {
+  width: min(100vw, 480px); max-width: 100vw; max-height: 100dvh; padding: 0; border: 0;
+  border-radius: 14px; overflow: hidden; background: #111820; color: #fff;
+}
+.escaner::backdrop { background: rgba(10, 14, 18, .8); }
+@media (max-width: 560px) { .escaner { width: 100vw; height: 100dvh; border-radius: 0; display: flex; flex-direction: column; } }
+.escaner-cabeza { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem 1rem; }
+.escaner-cabeza h2 { font-size: 1rem; margin: 0; }
+.escaner-cerrar { width: 2.4rem; height: 2.4rem; border: 0; border-radius: 50%; cursor: pointer; font-size: 1.5rem; line-height: 1; background: rgba(255, 255, 255, .12); color: #fff; }
+.escaner-visor { position: relative; aspect-ratio: 3 / 4; background: #000; display: grid; place-items: center; flex: 1; }
+.escaner-visor video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.escaner-marco {
+  position: relative; width: 62%; aspect-ratio: 1; border-radius: 18px;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); outline: 3px solid rgba(255, 255, 255, .9);
+}
+.escaner-error { position: relative; margin: 1.5rem; padding: 1rem; border-radius: 8px; background: #fff; color: var(--mal); text-align: center; }
+.escaner-pista { padding: .9rem 1rem 1.1rem; font-size: .85rem; text-align: center; color: rgba(255, 255, 255, .8); }

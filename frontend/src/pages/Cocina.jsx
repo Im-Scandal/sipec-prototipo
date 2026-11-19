@@ -6,6 +6,7 @@ import { useAlertas } from '../hooks/useAlertas.js';
 import AlertaPantalla from '../components/AlertaPantalla.jsx';
 import TableroCocina from '../components/cocina/TableroCocina.jsx';
 import { PanelEntrega, PanelProductos } from '../components/cocina/PanelesLaterales.jsx';
+import EscanerQR from '../components/cocina/EscanerQR.jsx';
 
 const ROLES = ['cocina', 'administrador'];
 const QUINCE_MIN = 15 * 60000;
@@ -24,6 +25,7 @@ export default function Cocina() {
   const [codigoQr, setCodigoQr] = useState('');
   const [conexion, setConexion] = useState('desconectado');
   const [ahora, setAhora] = useState(Date.now());
+  const [escaneando, setEscaneando] = useState(false);
   const fuente = useRef(null);
   const canceladosAqui = useRef(new Set());
   const { alerta, pendientes, avisar, cerrar } = useAlertas();
@@ -168,13 +170,19 @@ export default function Cocina() {
     cargar();
   }
 
-  async function entregar() {
-    const qr = codigoQr.trim();
+  // Entrega con el código del comensal (leído con la cámara o escrito en el campo).
+  async function entregar(leido) {
+    const qr = (leido ?? codigoQr).trim();
     if (!qr) return;
     const r = await llamar('POST', '/cocina/entregas', { cuerpo: { qr } });
     informar(r.ok, r.ok ? `Pedido #${r.datos.numero} entregado` : 'No se pudo entregar', r.ok ? `Entregado a ${r.datos.usuarioNombre}.` : r.datos?.error);
     setCodigoQr('');
     cargar();
+  }
+
+  function alLeerQR(texto) {
+    setEscaneando(false);
+    entregar(texto);
   }
 
   const activas = franjas.filter((f) => f.pedidos.some((p) => ['CONFIRMADO', 'EN_PREPARACION', 'LISTO'].includes(p.estado)));
@@ -205,6 +213,10 @@ export default function Cocina() {
               <Contador tono="listo" n={contar('LISTO')} texto="Listos" />
               <Contador tono="entregado" n={contar('ENTREGADO')} texto="Entregados" />
             </div>
+            {/* En pantallas angostas el panel de entrega queda abajo: este acceso lo deja a mano. */}
+            <button className="escanear-boton solo-angosto" type="button" onClick={() => setEscaneando(true)}>
+              Escanear QR para entregar
+            </button>
           </header>
 
           <TableroCocina
@@ -219,11 +231,12 @@ export default function Cocina() {
         </section>
 
         <aside className="kds-lateral">
-          <PanelEntrega codigo={codigoQr} onCambiar={setCodigoQr} onEntregar={entregar} />
+          <PanelEntrega codigo={codigoQr} onCambiar={setCodigoQr} onEntregar={() => entregar()} onEscanear={() => setEscaneando(true)} />
           <PanelProductos productos={productos} onAgotar={agotar} />
         </aside>
       </div>
 
+      <EscanerQR abierto={escaneando} onLeido={alLeerQR} onCerrar={() => setEscaneando(false)} />
       <AlertaPantalla alerta={alerta} pendientes={pendientes} onCerrar={cerrar} />
     </Marco>
   );
